@@ -39,9 +39,9 @@ A bundle that depends on it says so in its `bundle.xon`:
 (requires-bundle "gfx")
 ```
 
-`examples/` holds five programs that play scenes: `scenes.x`, `story.x`,
-`unit-and-object.x`, `atom-type-pair.x` and `nil-and-list.x`. The last three
-are episodes of a series on how x is built, and draw with what `stage.x`
+`examples/` holds six programs that play scenes: `scenes.x`, `story.x`,
+`unit-and-object.x`, `atom-type-pair.x`, `nil-and-list.x` and `flags.x`. The
+last four are episodes of a series on how x is built, and draw with what `stage.x`
 defines.
 
 ## Working on it
