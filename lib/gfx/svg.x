@@ -283,7 +283,7 @@
         (returns LIST "The paths")
         (example "(Svg paths \"<path fill=\\\"#000\\\" d=\\\"M0 0L1 0 1 1z\\\"/>\")" "((\"#000\" ((0 . 0) (100 . 0) (100 . 100))))")
         (example "(Svg paths \"<path d=\\\"m1.5 2.25 h1 v-1z\\\"/>\")" "((() ((250 . 125) (250 . 225) (150 . 225))))")
-        (example "(Svg paths \"<svg></svg>\")" "()"))
+        (example "(null? (Svg paths \"<svg></svg>\"))" "#t"))
       (%paths text))
 
     (method read (self (param path STRING "An SVG file"))
