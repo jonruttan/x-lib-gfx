@@ -23,6 +23,7 @@ uses.
 | `gfx/face` | `Face` | text set from a TrueType font's outlines, anti-aliased; Roboto, Roboto Bold and Roboto Mono ship with it |
 | `gfx/figure` | `Figure` | outlines with a fill and a stroke, placed and changed over time |
 | `gfx/scene` | `Scene` | figures and animations drawn as frames, and played |
+| `gfx/svg` | `Svg` | an SVG drawing's paths read as outlines for `Shape`: lines, Béziers and circular arcs, the even-odd rule kept |
 
 ## Using it
 
