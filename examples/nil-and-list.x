@@ -19,40 +19,11 @@
 (include-once "./stage.x")
 (import x/num/float f-add f-sub)
 
-; --- Objects drawn compact -------------------------------------------------
+; --- Pointers along a list -------------------------------------------------
 ;
-; An object is its header, a strip of three narrow boxes, then its data
-; cells, each 0.9 across.  X is the middle of the first data cell.  N names
-; the object: its figures are N with s0 s1 s2 (the strip), f and r (a pair's
-; cells) or d (an atom's).
+; Objects are drawn compact, with stage-pair and stage-atom.
 
 (def nl-slide (fn (_ name fig) (stage-from name fig 3)))
-
-(def nl-strip
-  (fn (_ verb n x y colour)
-    (stage-all
-      (List map
-        (fn (_ c)
-          (verb (Str8 append n (first c))
-                (stage-box (f-sub x (first (rest c))) (f-sub y 0.45) (f-sub x (first (rest (rest c)))) (f-add y 0.45) colour)))
-        (list (list "s0" 0.81 0.69) (list "s1" 0.69 0.57) (list "s2" 0.57 0.45))))))
-
-(def nl-pair
-  (fn (_ verb n x y head data)
-    (stage-all (list (nl-strip verb n x y head)
-                     (verb (Str8 append n "f") (stage-cell x y 0.9 data))
-                     (verb (Str8 append n "r") (stage-cell (f-add x 0.9) y 0.9 data))))))
-
-(def nl-atom
-  (fn (_ verb n x y head data)
-    (stage-all (list (nl-strip verb n x y head) (verb (Str8 append n "d") (stage-cell x y 0.9 data))))))
-
-; The pointer out of the cell at X Y, onto the top of the strip of the
-; object at AX AY: its dot and its arrow.
-(def nl-down
-  (fn (_ verb n x y ax ay colour)
-    (stage-all (list (verb (Str8 append n "-dot") (stage-dot x y colour))
-                     (verb (Str8 append n "-to") (stage-arrow x y (f-sub ax 0.63) (f-add ay 0.45) colour))))))
 
 ; The pointer out of the rest cell of the pair at X Y, onto the strip of
 ; the pair at NX on the same line.
@@ -79,13 +50,13 @@
     ; 1: refresher, a pair's halves point at objects, and at a pair.
     (stage-beat 1.5)
     (stage-beat 0.8 (stage-say "last time: a pair can point at a pair")
-             (nl-pair stage-in "p1" -3.4 1.0 stage-gold stage-blue)
-             (nl-atom stage-in "a1" -3.4 -1.0 stage-gold stage-blue)
+             (stage-pair stage-in "p1" -3.4 1.0 stage-gold stage-blue)
+             (stage-atom stage-in "a1" -3.4 -1.0 stage-gold stage-blue)
              (stage-in "a1-text" (stage-text "42" -3.4 -1.0 0.27))
-             (nl-pair stage-in "p2" -0.6 1.0 stage-gold stage-blue)
-             (nl-atom stage-in "a2" -0.6 -1.0 stage-gold stage-blue)
+             (stage-pair stage-in "p2" -0.6 1.0 stage-gold stage-blue)
+             (stage-atom stage-in "a2" -0.6 -1.0 stage-gold stage-blue)
              (stage-in "a2-text" (stage-text "'a'" -0.6 -1.0 0.27)))
-    (stage-beat 0.8 (nl-down stage-draw "p1f" -3.4 1.0 -3.4 -1.0 stage-pink)
+    (stage-beat 0.8 (stage-down stage-draw "p1f" -3.4 1.0 -3.4 -1.0 stage-pink)
              (nl-along stage-draw "p1r" -3.4 1.0 -0.6 stage-pink))
     (stage-beat 1.5)))
 (Heap collect)
@@ -93,7 +64,7 @@
 (def nl-part2
   (list
     ; 2: the second pair's first points at an atom; and its rest?
-    (stage-beat 0.8 (nl-down stage-draw "p2f" -0.6 1.0 -0.6 -1.0 stage-pink))
+    (stage-beat 0.8 (stage-down stage-draw "p2f" -0.6 1.0 -0.6 -1.0 stage-pink))
     (stage-beat 0.5 (stage-say "and its rest?") (stage-to "p2r" (stage-cell 0.3 1.0 0.9 stage-pink)))
     (stage-beat 1.5)))
 (Heap collect)
@@ -138,13 +109,13 @@
   (list
     ; 5: a list is pairs linked by rest, ended by nil.
     (stage-beat 0.8 (stage-say "one more pair")
-             (nl-pair nl-slide "p3" 2.2 1.0 stage-gold stage-blue)
-             (nl-atom nl-slide "a3" 2.2 -1.0 stage-gold stage-blue)
+             (stage-pair nl-slide "p3" 2.2 1.0 stage-gold stage-blue)
+             (stage-atom nl-slide "a3" 2.2 -1.0 stage-gold stage-blue)
              (stage-in "a3-dot" (stage-dot 2.2 -1.0 stage-grey))
              (stage-in "a3-to" (stage-arrow 2.2 -1.0 2.2 -1.95 stage-grey))
              (stage-in "a3-text" (stage-text "\"hello\"" 2.2 -2.2 0.2)))
     (stage-beat 0.8 (stage-out "p2-nil") (nl-along stage-draw "p2r" -0.6 1.0 2.2 stage-pink))
-    (stage-beat 0.8 (nl-down stage-draw "p3f" 2.2 1.0 2.2 -1.0 stage-pink)
+    (stage-beat 0.8 (stage-down stage-draw "p3f" 2.2 1.0 2.2 -1.0 stage-pink)
              (stage-draw "p3-nil" (Figure stroke (Figure line 2.65 0.55 3.55 1.45) stage-grey 0.05)))
     (stage-beat 0.5 (stage-say "a list: pairs linked by rest, ended by nil"))
     (stage-beat 2)))
@@ -179,10 +150,10 @@
              (stage-draw "field-to" (stage-arrow -3.4 2.9 -4.03 1.45 stage-pink)))
     (stage-beat 1.2)
     (stage-beat 0.8 (stage-say "push: one new pair")
-             (nl-pair stage-in "p0" -6.2 1.0 stage-gold stage-blue)
-             (nl-atom stage-in "a0" -6.2 -1.0 stage-gold stage-blue)
+             (stage-pair stage-in "p0" -6.2 1.0 stage-gold stage-blue)
+             (stage-atom stage-in "a0" -6.2 -1.0 stage-gold stage-blue)
              (stage-in "a0-text" (stage-text "7" -6.2 -1.0 0.27)))
-    (stage-beat 0.8 (nl-down stage-draw "p0f" -6.2 1.0 -6.2 -1.0 stage-pink)
+    (stage-beat 0.8 (stage-down stage-draw "p0f" -6.2 1.0 -6.2 -1.0 stage-pink)
              (nl-along stage-draw "p0r" -6.2 1.0 -3.4 stage-pink))
     (stage-beat 0.9 (stage-say "and one pointer moved")
              (stage-to "field-to" (stage-arrow -3.4 2.9 -6.83 1.45 stage-pink)))
@@ -196,9 +167,9 @@
              (stage-to "field-to" (stage-arrow -3.4 2.9 -4.03 1.45 stage-pink)))
     (stage-beat 1.2)
     (stage-beat 0.8 (stage-say "the pair left behind is not freed")
-             (nl-pair stage-to "p0" -6.2 1.0 stage-grey stage-grey)
-             (nl-atom stage-to "a0" -6.2 -1.0 stage-grey stage-grey)
-             (nl-down stage-to "p0f" -6.2 1.0 -6.2 -1.0 stage-grey)
+             (stage-pair stage-to "p0" -6.2 1.0 stage-grey stage-grey)
+             (stage-atom stage-to "a0" -6.2 -1.0 stage-grey stage-grey)
+             (stage-down stage-to "p0f" -6.2 1.0 -6.2 -1.0 stage-grey)
              (nl-along stage-to "p0r" -6.2 1.0 -3.4 stage-grey))
     (stage-beat 2)))
 (Heap collect)
@@ -208,11 +179,11 @@
     ; 9: first can point at a pair too.
     (stage-beat 0.8 (stage-say "first can point at a pair too")
              (stage-out "field") (stage-out "field-name") (stage-out "field-dot") (stage-out "field-to")
-             (nl-pair nl-slide "q" 4.6 -1.0 stage-gold stage-blue)
+             (stage-pair nl-slide "q" 4.6 -1.0 stage-gold stage-blue)
              (stage-in "q-nil" (Figure stroke (Figure line 5.05 -1.45 5.95 -0.55) stage-grey 0.05))
-             (nl-atom nl-slide "b" 4.6 -2.7 stage-gold stage-blue)
+             (stage-atom nl-slide "b" 4.6 -2.7 stage-gold stage-blue)
              (stage-in "b-text" (stage-text "9" 4.6 -2.7 0.27)))
-    (stage-beat 0.6 (nl-down stage-draw "qf" 4.6 -1.0 4.6 -2.7 stage-pink))
+    (stage-beat 0.6 (stage-down stage-draw "qf" 4.6 -1.0 4.6 -2.7 stage-pink))
     (stage-beat 1 (stage-to "p3f-to" (stage-arrow 2.2 1.0 3.97 -0.55 stage-pink)))
     (stage-beat 0.5 (stage-say "lists in lists: a tree") (stage-in "next" (stage-text "next" 6.2 2.9 0.24)))
     (stage-beat 3)))

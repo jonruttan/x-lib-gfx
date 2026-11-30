@@ -16,6 +16,7 @@
 (import gfx/scene)
 (import x/num/float)
 (import x/num/float/literal)
+(import x/num/float f-add f-sub)
 (import x/sys/posix)
 
 ; --- Figures ---------------------------------------------------------------
@@ -45,6 +46,39 @@
 ; The dot a pointer leaves from, at X Y.
 (def stage-dot
   (fn (_ x y colour) (Figure shift (Figure fill (Figure stroke (Figure circle 0.08) colour 0.02) colour) x y)))
+
+; --- Objects drawn compact -------------------------------------------------
+;
+; An object is its header, a strip of three narrow boxes, then its data
+; cells, each 0.9 across.  X is the middle of the first data cell.  N names
+; the object: its figures are N with s0 s1 s2 (the strip), f and r (a pair's
+; cells) or d (an atom's).  VERB is the action each figure is placed with.
+
+(def stage-strip
+  (fn (_ verb n x y colour)
+    (stage-all
+      (List map
+        (fn (_ c)
+          (verb (Str8 append n (first c))
+                (stage-box (f-sub x (first (rest c))) (f-sub y 0.45) (f-sub x (first (rest (rest c)))) (f-add y 0.45) colour)))
+        (list (list "s0" 0.81 0.69) (list "s1" 0.69 0.57) (list "s2" 0.57 0.45))))))
+
+(def stage-pair
+  (fn (_ verb n x y head data)
+    (stage-all (list (stage-strip verb n x y head)
+                     (verb (Str8 append n "f") (stage-cell x y 0.9 data))
+                     (verb (Str8 append n "r") (stage-cell (f-add x 0.9) y 0.9 data))))))
+
+(def stage-atom
+  (fn (_ verb n x y head data)
+    (stage-all (list (stage-strip verb n x y head) (verb (Str8 append n "d") (stage-cell x y 0.9 data))))))
+
+; The pointer out of the cell at X Y, onto the top of the strip of the
+; object at AX AY: its dot and its arrow.
+(def stage-down
+  (fn (_ verb n x y ax ay colour)
+    (stage-all (list (verb (Str8 append n "-dot") (stage-dot x y colour))
+                     (verb (Str8 append n "-to") (stage-arrow x y (f-sub ax 0.63) (f-add ay 0.45) colour))))))
 
 ; A figure with nothing of it showing: what a figure fades in from.
 (def stage-clear (fn (_ fig) ((Figure fade-out fig) 1)))
@@ -167,10 +201,12 @@
 
 ; --- Running ---------------------------------------------------------------
 
-; Every step in turn, from an empty stage: the figures at the end.
+; Every step in turn, from an empty stage: the figures at the end.  The
+; heap is collected before each step, so no more than one step's garbage
+; is held.
 (def stage-run
   (fn (_ steps play wait)
-    (List map rest (List fold (fn (_ state step) (step state play wait)) () steps))))
+    (List map rest (List fold (fn (_ state step) (do (Heap collect) (step state play wait))) () steps))))
 
 (def stage-live
   (fn (_ front title steps)
