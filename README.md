@@ -40,10 +40,10 @@ A bundle that depends on it says so in its `bundle.xon`:
 (requires-bundle "gfx")
 ```
 
-`examples/` holds seven programs that play scenes: `scenes.x`, `story.x`,
-`unit-and-object.x`, `atom-type-pair.x`, `nil-and-list.x`, `flags.x` and
-`heap-chain.x`. The last five are episodes of a series on how x is built, and draw with what `stage.x`
-defines.
+`examples/` holds eight programs that play scenes: `scenes.x`, `story.x`,
+`unit-and-object.x`, `atom-type-pair.x`, `nil-and-list.x`, `flags.x`,
+`heap-chain.x` and `base-tree.x`. The last six are episodes of a series on
+how x is built, and draw with what `stage.x` defines.
 
 ## Working on it
 

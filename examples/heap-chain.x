@@ -17,29 +17,8 @@
 ; in front of the base's chain; and src/x-heap.c's walk of a chain.
 
 (include-once "./stage.x")
-(import x/core/doors int+)
 
 ; --- Pointers drawn as paths -----------------------------------------------
-
-(def hc-digits (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
-
-; A pointer from its dot at the first of POINTS, each (X Y), along straight
-; lines to an arrowhead at the last.  N names it: N-dot, N-0, N-1 ... and
-; N-to.
-(def hc-path
-  (fn (_ verb n points colour)
-    (stage-all
-      (pair
-        (verb (Str8 append n "-dot") (stage-dot (first (first points)) (first (rest (first points))) colour))
-        ((fn (self ps k)
-           ((fn (_ a b)
-              (if (null? (rest (rest ps)))
-                (list (verb (Str8 append n "-to") (stage-arrow (first a) (first (rest a)) (first b) (first (rest b)) colour)))
-                (pair (verb (Str8 append n "-" (List ref k hc-digits))
-                            (Figure stroke (Figure line (first a) (first (rest a)) (first b) (first (rest b))) colour 0.05))
-                      (self (rest ps) (int+ k 1)))))
-            (first ps) (first (rest ps))))
-         points 0)))))
 
 ; nil in the heap unit of the object at X Y: a slash across its narrow box.
 (def hc-nil
@@ -49,7 +28,7 @@
 ; of the one at X2, both on the line Y: up, across and down onto it.
 (def hc-link
   (fn (_ verb n x1 x2 y)
-    (hc-path verb n
+    (stage-path verb n
       (list (list (f-sub x1 0.75) y) (list (f-sub x1 0.75) (f-add y 1.0))
             (list (f-sub x2 0.75) (f-add y 1.0)) (list (f-sub x2 0.75) (f-add y 0.45)))
       stage-grey)))
@@ -58,7 +37,7 @@
 ; up onto the strip of the object at AX.
 (def hc-under
   (fn (_ verb n x ax y low)
-    (hc-path verb n
+    (stage-path verb n
       (list (list x y) (list x low) (list (f-sub ax 0.63) low) (list (f-sub ax 0.63) (f-sub y 0.45)))
       stage-pink)))
 
@@ -241,12 +220,12 @@
 ; onto the next pair.
 (def hc-pair-to-atom
   (fn (_ verb n x)
-    (hc-path verb n (list (list (f-sub x 0.75) 1.0) (list (f-sub x 0.75) -0.55)) stage-grey)))
+    (stage-path verb n (list (list (f-sub x 0.75) 1.0) (list (f-sub x 0.75) -0.55)) stage-grey)))
 
 (def hc-atom-to-pair
   (fn (_ verb n x)
     ((fn (_ nx)
-       (hc-path verb n
+       (stage-path verb n
          (list (list (f-sub x 0.75) -1.0) (list (f-sub x 0.75) -1.85) (list (f-sub nx 1.05) -1.85)
                (list (f-sub nx 1.05) 1.9) (list (f-sub nx 0.75) 1.9) (list (f-sub nx 0.75) 1.45))
          stage-grey))
@@ -260,7 +239,7 @@
              (stage-in "b-text" (stage-text "base" -6.2 2.9 0.17)))
     (stage-beat 1.0)
     (stage-beat 0.6 (stage-say "made back to front, as a list is")
-             (hc-path stage-draw "c0" (list (list -6.95 2.9) (list -6.95 1.45)) stage-grey))
+             (stage-path stage-draw "c0" (list (list -6.95 2.9) (list -6.95 1.45)) stage-grey))
     (stage-beat 0.5 (hc-pair-to-atom stage-draw "c1" -6.2))
     (stage-beat 0.7 (hc-atom-to-pair stage-draw "c2" -6.2))
     (stage-beat 0.5 (hc-pair-to-atom stage-draw "c3" -3.4))

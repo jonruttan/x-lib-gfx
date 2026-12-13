@@ -18,6 +18,7 @@
 (import x/num/float/literal)
 (import x/num/float f-add f-sub)
 (import x/sys/posix)
+(import x/core/doors int+)
 
 ; --- Figures ---------------------------------------------------------------
 
@@ -72,6 +73,26 @@
 (def stage-atom
   (fn (_ verb n x y head data)
     (stage-all (list (stage-strip verb n x y head) (verb (Str8 append n "d") (stage-cell x y 0.9 data))))))
+
+(def stage-digits (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+
+; A pointer from its dot at the first of POINTS, each (X Y), along straight
+; lines to an arrowhead at the last.  N names it: N-dot, N-0, N-1 ... and
+; N-to.
+(def stage-path
+  (fn (_ verb n points colour)
+    (stage-all
+      (pair
+        (verb (Str8 append n "-dot") (stage-dot (first (first points)) (first (rest (first points))) colour))
+        ((fn (self ps k)
+           ((fn (_ a b)
+              (if (null? (rest (rest ps)))
+                (list (verb (Str8 append n "-to") (stage-arrow (first a) (first (rest a)) (first b) (first (rest b)) colour)))
+                (pair (verb (Str8 append n "-" (List ref k stage-digits))
+                            (Figure stroke (Figure line (first a) (first (rest a)) (first b) (first (rest b))) colour 0.05))
+                      (self (rest ps) (int+ k 1)))))
+            (first ps) (first (rest ps))))
+         points 0)))))
 
 ; The pointer out of the cell at X Y, onto the top of the strip of the
 ; object at AX AY: its dot and its arrow.
