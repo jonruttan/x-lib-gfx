@@ -24,23 +24,6 @@
 (def hc-nil
   (fn (_ x y) (Figure stroke (Figure line (f-sub x 0.81) (f-sub y 0.45) (f-sub x 0.69) (f-add y 0.45)) stage-grey 0.04)))
 
-; The chain's link from the heap unit of the object at X1 to the heap unit
-; of the one at X2, both on the line Y: up, across and down onto it.
-(def hc-link
-  (fn (_ verb n x1 x2 y)
-    (stage-path verb n
-      (list (list (f-sub x1 0.75) y) (list (f-sub x1 0.75) (f-add y 1.0))
-            (list (f-sub x2 0.75) (f-add y 1.0)) (list (f-sub x2 0.75) (f-add y 0.45)))
-      stage-grey)))
-
-; A data pointer from the cell at X on the line Y, down to LOW, across and
-; up onto the strip of the object at AX.
-(def hc-under
-  (fn (_ verb n x ax y low)
-    (stage-path verb n
-      (list (list x y) (list x low) (list (f-sub ax 0.63) low) (list (f-sub ax 0.63) (f-sub y 0.45)))
-      stage-pink)))
-
 ; --- Episode 3's list ------------------------------------------------------
 ;
 ; As episode 3 left it before its last step: three pairs along y 1 at
@@ -153,7 +136,7 @@
     (stage-beat 0.8 (stage-say "its heap takes the base's: nil") (stage-in "A-nil" (hc-nil -2.6 hc-row)))
     (stage-beat 0.6)
     (stage-beat 0.8 (stage-say "then the base's points at it") (stage-out "base-nil")
-             (hc-link stage-draw "base-l" -5.2 -2.6 hc-row))
+             (stage-link stage-draw "base-l" -5.2 -2.6 hc-row stage-grey))
     (stage-beat 1.4)))
 (Heap collect)
 
@@ -175,20 +158,20 @@
     ; 4: two more, the same two stores each.
     (stage-beat 0.8 (stage-say "another: what is made goes in front")
              (hc-move "A" "1" 0.0) (stage-to "A-nil" (hc-nil 0.0 hc-row))
-             (hc-link stage-to "base-l" -5.2 0.0 hc-row))
+             (stage-link stage-to "base-l" -5.2 0.0 hc-row stage-grey))
     (stage-beat 0.8 (stage-atom (fn (_ name fig) (stage-from name fig 3)) "B" -2.6 hc-row stage-gold stage-blue)
              (stage-from "B-text" (stage-text "2" -2.6 hc-row 0.27) 3))
-    (stage-beat 0.8 (hc-link stage-draw "B-l" -2.6 0.0 hc-row))
-    (stage-beat 0.8 (hc-link stage-to "base-l" -5.2 -2.6 hc-row))
+    (stage-beat 0.8 (stage-link stage-draw "B-l" -2.6 0.0 hc-row stage-grey))
+    (stage-beat 0.8 (stage-link stage-to "base-l" -5.2 -2.6 hc-row stage-grey))
     (stage-beat 0.6 (stage-say "the same move as push"))
     (stage-beat 1.2)
     (stage-beat 0.8 (stage-say "and a pair")
              (hc-move "A" "1" 2.6) (stage-to "A-nil" (hc-nil 2.6 hc-row))
-             (hc-move "B" "2" 0.0) (hc-link stage-to "B-l" 0.0 2.6 hc-row)
-             (hc-link stage-to "base-l" -5.2 0.0 hc-row))
+             (hc-move "B" "2" 0.0) (stage-link stage-to "B-l" 0.0 2.6 hc-row stage-grey)
+             (stage-link stage-to "base-l" -5.2 0.0 hc-row stage-grey))
     (stage-beat 0.8 (stage-pair (fn (_ name fig) (stage-from name fig 3)) "C" -2.6 hc-row stage-gold stage-blue))
-    (stage-beat 0.6 (hc-link stage-draw "C-l" -2.6 0.0 hc-row))
-    (stage-beat 0.6 (hc-link stage-to "base-l" -5.2 -2.6 hc-row))
+    (stage-beat 0.6 (stage-link stage-draw "C-l" -2.6 0.0 hc-row stage-grey))
+    (stage-beat 0.6 (stage-link stage-to "base-l" -5.2 -2.6 hc-row stage-grey))
     (stage-beat 0.6 (stage-say "the heap chain: newest first"))
     (stage-beat 1.6)))
 (Heap collect)
@@ -197,8 +180,8 @@
   (list
     ; 5: the data's pointers are another set.
     (stage-beat 0.8 (stage-say "the pair's data points one way")
-             (hc-under stage-draw "Cf" -2.6 2.6 hc-row -1.1)
-             (hc-under stage-draw "Cr" -1.7 0.0 hc-row -0.6))
+             (stage-under stage-draw "Cf" -2.6 2.6 hc-row -1.1 stage-pink)
+             (stage-under stage-draw "Cr" -1.7 0.0 hc-row -0.6 stage-pink))
     (stage-beat 1.2)
     (stage-beat 0.6 (stage-say "the chain another"))
     (stage-beat 2.0)

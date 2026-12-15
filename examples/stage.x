@@ -16,7 +16,7 @@
 (import gfx/scene)
 (import x/num/float)
 (import x/num/float/literal)
-(import x/num/float f-add f-sub)
+(import x/num/float f-add f-sub f-mul)
 (import x/sys/posix)
 (import x/core/doors int+)
 
@@ -74,7 +74,68 @@
   (fn (_ verb n x y head data)
     (stage-all (list (stage-strip verb n x y head) (verb (Str8 append n "d") (stage-cell x y 0.9 data))))))
 
-(def stage-digits (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+; --- Objects at a scale ----------------------------------------------------
+;
+; As stage-pair and stage-atom draw them, K times the size: a strip of
+; three narrow boxes, then data cells 0.9 K across.  X is the middle of the
+; first data cell.
+
+(def stage-kbox
+  (fn (_ x y k a b colour)
+    (stage-box (f-sub x (f-mul k a)) (f-sub y (f-mul k 0.45)) (f-sub x (f-mul k b)) (f-add y (f-mul k 0.45)) colour)))
+
+(def stage-kstrip
+  (fn (_ verb n x y k colour)
+    (stage-all (list (verb (Str8 append n "s0") (stage-kbox x y k 0.81 0.69 colour))
+                     (verb (Str8 append n "s1") (stage-kbox x y k 0.69 0.57 colour))
+                     (verb (Str8 append n "s2") (stage-kbox x y k 0.57 0.45 colour))))))
+
+; The flags box of the object at X Y, filled with COLOUR.
+(def stage-kflags
+  (fn (_ verb n x y k colour)
+    ((fn (_ x0 x1 y0 y1)
+       (verb (Str8 append n "s2")
+             (Figure fill (Figure stroke (Figure polygon (list (list x1 y1) (list x0 y1) (list x0 y0) (list x1 y0))) colour 0.05)
+                          colour)))
+     (f-sub x (f-mul k 0.57)) (f-sub x (f-mul k 0.45)) (f-sub y (f-mul k 0.45)) (f-add y (f-mul k 0.45)))))
+
+(def stage-kcell (fn (_ x y k colour) (stage-cell x y (f-mul 0.9 k) colour)))
+
+(def stage-kpair
+  (fn (_ verb n x y k head data)
+    (stage-all (list (stage-kstrip verb n x y k head)
+                     (verb (Str8 append n "f") (stage-kcell x y k data))
+                     (verb (Str8 append n "r") (stage-kcell (f-add x (f-mul 0.9 k)) y k data))))))
+
+(def stage-katom
+  (fn (_ verb n x y k head data)
+    (stage-all (list (stage-kstrip verb n x y k head) (verb (Str8 append n "d") (stage-kcell x y k data))))))
+
+; nil in the cell about X Y: a slash from its lower left to its upper right.
+(def stage-knil
+  (fn (_ verb name x y k)
+    (verb name
+      (Figure stroke (Figure line (f-sub x (f-mul 0.45 k)) (f-sub y (f-mul 0.45 k)) (f-add x (f-mul 0.45 k)) (f-add y (f-mul 0.45 k)))
+                     stage-grey 0.05))))
+
+; The pointer out of the rest cell of the pair at X Y onto the strip of the
+; pair at NX on the same line.
+(def stage-kalong
+  (fn (_ verb n x y nx k colour)
+    (stage-all (list (verb (Str8 append n "-dot") (stage-dot (f-add x (f-mul 0.9 k)) y colour))
+                     (verb (Str8 append n "-to") (stage-arrow (f-add x (f-mul 0.9 k)) y (f-sub nx (f-mul 0.81 k)) y colour))))))
+
+; A ring K across about X Y: a cell's mark.  Drawn over the cell, it leaves
+; what is in the cell to be seen.
+(def stage-ring (fn (_ x y k) (Figure stroke (Figure shift (Figure square k) x y) stage-pink 0.08)))
+
+; The names a pair, an atom or a pointer is drawn under, and every one of
+; NAMES faded out.
+(def stage-pair-names (fn (_ n) (List map (fn (_ s) (Str8 append n s)) (list "s0" "s1" "s2" "f" "r"))))
+(def stage-ptr-names (fn (_ n) (List map (fn (_ s) (Str8 append n s)) (list "-dot" "-0" "-1" "-2" "-to"))))
+(def stage-gone (fn (_ names) (stage-all (List map stage-out names))))
+
+(def stage-digits(list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
 
 ; A pointer from its dot at the first of POINTS, each (X Y), along straight
 ; lines to an arrowhead at the last.  N names it: N-dot, N-0, N-1 ... and
@@ -93,6 +154,23 @@
                       (self (rest ps) (int+ k 1)))))
             (first ps) (first (rest ps))))
          points 0)))))
+
+; The chain's link from the heap unit of the object at X1 to the heap unit
+; of the one at X2, both on the line Y: up, across and down onto it.
+(def stage-link
+  (fn (_ verb n x1 x2 y colour)
+    (stage-path verb n
+      (list (list (f-sub x1 0.75) y) (list (f-sub x1 0.75) (f-add y 1.0))
+            (list (f-sub x2 0.75) (f-add y 1.0)) (list (f-sub x2 0.75) (f-add y 0.45)))
+      colour)))
+
+; A data pointer from the cell at X on the line Y, down to LOW, across and
+; up onto the strip of the object at AX.
+(def stage-under
+  (fn (_ verb n x ax y low colour)
+    (stage-path verb n
+      (list (list x y) (list x low) (list (f-sub ax 0.63) low) (list (f-sub ax 0.63) (f-sub y 0.45)))
+      colour)))
 
 ; The pointer out of the cell at X Y, onto the top of the strip of the
 ; object at AX AY: its dot and its arrow.
