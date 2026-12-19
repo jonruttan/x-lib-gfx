@@ -376,3 +376,24 @@ x = 21.3 and its foot at y = 48, the line 3.2 wide.
 ```
 ---
     ((255 255 255 255) (255 255 255 255) (0 0 0 0))
+
+## the compiled loop
+
+### built where there is a JIT, it draws a label byte for byte as the pure loop does
+
+```x
+(import gfx/canvas)
+(import gfx/shape)
+(import gfx/figure)
+(import x/core/doors mem-cmp str->ptr)
+(do
+  (def scene (fn (_) (Figure draw! (Canvas make 256 128) (Figure shift (Figure rotate (Figure label "x = 3" 2) 1) 1 -1))))
+  (def pure (scene))
+  (match
+    ((Figure jit!) (mem-cmp (str->ptr (List ref 2 pure)) (str->ptr (List ref 2 (scene))) (* 4 256 128)))
+    ; Where Shape's loops compile, Figure's must too.
+    ((Shape jit!) (lit refused))
+    (#t 0)))
+```
+---
+    0

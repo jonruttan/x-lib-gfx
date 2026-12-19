@@ -15,8 +15,11 @@
 ; gone, eased, so animations last what they were given however long a frame
 ; takes, and the last frame is the animations' end.  The figures that do
 ; not change are drawn once a play, and each frame is a copy of that with
-; the animations' figures drawn on.  The heap is collected after every
-; frame.
+; the animations' figures drawn on.  The heap is collected before a play's
+; first frame and after its last.  Between them it is collected after a
+; frame only when a collect fits in what is left of the frame's time, or
+; when the objects made since the last collect number what the play began
+; with.
 (module gfx/scene)
 
 (import gfx/canvas)
@@ -24,6 +27,8 @@
 (import gfx/figure)
 (import x/sys/posix)
 (import x/num/float Float float-of f-div f-mul f-sub)
+(import x/num/tensor)
+(import x/num/matrix)
 
 (import x/core/doors int* int+ int- int/ int<)
 
@@ -82,38 +87,80 @@
     ((%front s) show! (%window s)
       (first (rest (rest (%frame figures animations progress (%width s) (%height s))))))))
 
-; A frame from BACK, the frame of the figures that do not change: a copy
-; of it with the animations' figures drawn on.
+; A frame from BACK, the frame of the figures that do not change: C, a
+; canvas the play keeps, made a copy of it with the animations' figures
+; drawn on.  The front end has what it shows by the time show! answers.
 (def %show-over!
-  (fn (_ s back animations progress)
-    ((fn (_ c)
-       (do (List for-each (fn (_ a) (Figure draw! c (a progress))) animations)
-           ((%front s) show! (%window s) (first (rest (rest c))))))
-     (Canvas copy! (Canvas make (%width s) (%height s)) 0 0 back 0 0 (%width s) (%height s)))))
+  (fn (_ s c back animations progress)
+    (do (Canvas copy! c 0 0 back 0 0 (%width s) (%height s))
+        (List for-each (fn (_ a) (Figure draw! c (a progress))) animations)
+        ((%front s) show! (%window s) (first (rest (rest c)))))))
 
-; Sleep what is left of a frame's time, STARTED microseconds after T0.
+; The microseconds left of a frame's time, STARTED microseconds after T0.
+(def %left
+  (fn (_ s t0 started) (int- (int/ 1000000 (%rate s)) (int- (%since t0) started))))
+
+; Sleep what is left of a frame's time.
 (def %pace!
   (fn (_ s t0 started)
-    ((fn (_ left) (when (int< 0 left) (Sys usleep left)))
-     (int- (int/ 1000000 (%rate s)) (int- (%since t0) started)))))
+    ((fn (_ left) (when (int< 0 left) (Sys usleep left))) (%left s t0 started))))
+
+; A play's collecting is kept in KEPT, (MICROS LIVE SINCE LEFT), set in
+; place: how long the last collect took, the objects the play began with,
+; the frames shown since the last collect, and the frames still to show
+; before the heap is counted.  Counting the heap walks it, so it is not
+; done every frame.
+
+; Collect the heap.  The heap is counted next after as many frames as this
+; collect came after.
+(def %collect!
+  (fn (_ kept)
+    ((fn (_ t0 since)
+       (do (Heap collect)
+           (%set-first! kept (%since t0))
+           (%set-first! (List drop 2 kept) 0)
+           (%set-first! (List drop 3 kept) (if (int< 0 since) since 1))))
+     (Sys time-of-day) (List ref 2 kept))))
+
+; After a frame: collect when a collect as long as the last fits in what is
+; left of the frame's time.  Failing that, once the frames to wait are
+; shown, count the heap, and collect when the objects made since the last
+; collect have reached the number the play began with; when they have not,
+; count again after as many frames more as have been shown.  The heap grows
+; to about twice what is live, three times at most.
+(def %tidy!
+  (fn (_ s t0 started kept)
+    (do (%set-first! (List drop 2 kept) (int+ (List ref 2 kept) 1))
+        (%set-first! (List drop 3 kept) (int- (List ref 3 kept) 1))
+        (match
+          ((int< (first kept) (%left s t0 started)) (%collect! kept))
+          ((int< 0 (List ref 3 kept)) ())
+          ((int< (int- (Heap count) (List ref 1 kept)) (List ref 1 kept))
+            (%set-first! (List drop 3 kept) (List ref 2 kept)))
+          (#t (%collect! kept))))))
 
 (def %play
   (fn (_ s figures animations seconds)
     (def total (%micros seconds))
     (unless (%stopped? s)
-      ((fn (_ t0 back)
-         ((fn (self)
-            ((fn (_ gone)
-               (do (%show-over! s back animations
-                     (if (int< gone total) (%smooth (f-div (float-of gone) (float-of total))) %one))
-                   (%events! s)
-                   (Heap collect)
-                   (when (if (int< gone total) (if (%stopped? s) #f #t) #f)
-                     (do (%pace! s t0 gone)
-                         (self)))))
-             (%since t0)))))
+      ((fn (_ t0 back c kept)
+         (do (%collect! kept)
+             (%set-first! (rest kept) (Heap count))
+             ((fn (self)
+                ((fn (_ gone)
+                   (do (%show-over! s c back animations
+                         (if (int< gone total) (%smooth (f-div (float-of gone) (float-of total))) %one))
+                       (%events! s)
+                       (if (if (int< gone total) (if (%stopped? s) #f #t) #f)
+                         (do (%tidy! s t0 gone kept)
+                             (%pace! s t0 gone)
+                             (self))
+                         (%collect! kept))))
+                 (%since t0))))))
        (Sys time-of-day)
-       (%frame figures () %one (%width s) (%height s))))
+       (%frame figures () %one (%width s) (%height s))
+       (Canvas make (%width s) (%height s))
+       (list 0 0 0 1)))
     (%after figures animations)))
 
 (def %wait
@@ -150,10 +197,13 @@
                         (param progress NUMBER "0 to 1")
                         (param width INTEGER "The canvas's width in pixels")
                         (param height INTEGER "The canvas's height in pixels"))
-      (doc "The frame: an opaque black canvas with the figures and the animations' figures drawn on it."
+      (doc "The frame: an opaque black canvas with the figures and the animations' figures drawn on it. Builds Shape's and Canvas's compiled loops first, where there is a JIT, as open does."
         (returns LIST "A canvas")
         (example "(do (import gfx/canvas) (import gfx/figure) (Canvas pixel (Scene frame () (list (Figure fade-out (Figure fill (Figure square 4) (list 200 100 50)))) 1 8 8) 4 4))" "(0 0 0 255)"))
-      (%frame figures animations progress width height))
+      (do (Shape jit!)
+          (Figure jit!)
+          (Canvas jit!)
+          (%frame figures animations progress width height)))
 
     (method after (self (param figures LIST "Figures")
                         (param animations LIST "Animations"))
@@ -167,11 +217,14 @@
                        (param width INTEGER "The frame's width in pixels")
                        (param height INTEGER "The frame's height in pixels")
                        (param rate INTEGER "The most frames shown a second, 1 or more"))
-      (doc "A stage: a window of FRONT's showing WIDTH x HEIGHT frames. Builds Shape's and Canvas's compiled loops first, where there is a JIT."
+      (doc "A stage: a window of FRONT's showing WIDTH x HEIGHT frames. Builds the compiled loops a play runs on first, where there is a JIT: Shape's, Figure's and Canvas's, and every kernel of Tensor's and Matrix's, which figures are moved by. That takes a few seconds once; left to themselves the kernels would each compile part way through a play."
         (returns LIST "(FRONT WINDOW WIDTH HEIGHT RATE STOPPED)")
         (sample "(do (import x/sys/web) (Scene open Web \"scene\" 854 480 15))" "a stage, its page's address on stderr"))
       (do (Shape jit!)
+          (Figure jit!)
           (Canvas jit!)
+          (Tensor jit!)
+          (Matrix jit!)
           (list front (front open title width height 1) width height rate (pair #f ()))))
 
     (method play (self (param stage LIST "A stage, from open")

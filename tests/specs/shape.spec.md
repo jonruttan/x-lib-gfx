@@ -175,6 +175,37 @@ Radius 100 pixels: 16 lines, every point within 16/256 of the radius.
 ---
     ((25600 . 0) (0 . 25600) 17 #t)
 
+## paths
+
+### packed! draws from a buffer what paths! draws from lists
+
+A square of four straight curves, filled and stroked both ways: the two
+canvases' 64 bytes compare equal, and the middle is the fill.
+
+```x
+(import gfx/canvas)
+(import gfx/shape)
+(import x/core/doors int* int+ mem-cmp ptr-set-word! str->ptr)
+(do
+  (def square
+    (list (pair 256 256) (pair 427 256) (pair 597 256) (pair 768 256) (pair 768 427) (pair 768 597) (pair 768 768)
+          (pair 597 768) (pair 427 768) (pair 256 768) (pair 256 597) (pair 256 427) (pair 256 256)))
+  (def room (Shape room 13))
+  (List fold
+    (fn (_ w p)
+      (do (ptr-set-word! (str->ptr (first room)) (int* w %word-size) (first p))
+          (ptr-set-word! (str->ptr (first room)) (int* (int+ w 1) %word-size) (rest p))
+          (int+ w 2)))
+    (rest room) square)
+  (def listed (Shape paths! (Canvas make 4 4) (list (pair #t (pair #t square))) (list 9 8 7) (list 1 2 3) 64))
+  (def packed
+    (Shape packed! (Canvas make 4 4) (first room) (list (pair #t (pair #t (pair (rest room) 4)))) (list 9 8 7) (list 1 2 3) 64))
+  (def filled (Shape packed! (Canvas make 4 4) (first room) (list (pair #t (pair #t (pair (rest room) 4)))) (list 9 8 7) () 2))
+  (list (mem-cmp (str->ptr (List ref 2 listed)) (str->ptr (List ref 2 packed)) 64) (Canvas pixel filled 2 2)))
+```
+---
+    (0 (9 8 7 255))
+
 ## the compiled loop
 
 ### built where there is a JIT, it draws a scene byte for byte as the pure loop does
@@ -190,9 +221,11 @@ Radius 100 pixels: 16 lines, every point within 16/256 of the radius.
       (Shape stroke! c (list (pair 700 3000) (pair 5000 3500) (pair 5600 500)) 700 (list 10 200 10 200) #t)
       c))
   (def pure (scene))
-  (if (Shape jit!)
-    (mem-cmp (str->ptr (List ref 2 pure)) (str->ptr (List ref 2 (scene))) (* 4 24 16))
-    0))
+  (match
+    ((Shape jit!) (mem-cmp (str->ptr (List ref 2 pure)) (str->ptr (List ref 2 (scene))) (* 4 24 16)))
+    ; Where Canvas's loops compile, Shape's must too.
+    ((Canvas jit!) (lit refused))
+    (#t 0)))
 ```
 ---
     0
