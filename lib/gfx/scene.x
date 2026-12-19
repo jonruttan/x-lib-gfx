@@ -18,7 +18,8 @@
 ; the animations' figures drawn on.  The heap is collected before a play's
 ; first frame and after its last.  Between them it is collected after a
 ; frame only when a collect fits in what is left of the frame's time, or
-; when the objects made since the last collect number what that one left.
+; when the objects made since the last collect number what the play began
+; with.
 (module gfx/scene)
 
 (import gfx/canvas)
@@ -26,6 +27,8 @@
 (import gfx/figure)
 (import x/sys/posix)
 (import x/num/float Float float-of f-div f-mul f-sub)
+(import x/num/tensor)
+(import x/num/matrix)
 
 (import x/core/doors int* int+ int- int/ int<)
 
@@ -102,24 +105,39 @@
   (fn (_ s t0 started)
     ((fn (_ left) (when (int< 0 left) (Sys usleep left))) (%left s t0 started))))
 
-; Collect the heap.  KEPT is ((LIVE) . (MICROS)): the objects the collect
-; left and how long it took.
+; A play's collecting is kept in KEPT, (MICROS LIVE SINCE LEFT), set in
+; place: how long the last collect took, the objects the play began with,
+; the frames shown since the last collect, and the frames still to show
+; before the heap is counted.  Counting the heap walks it, so it is not
+; done every frame.
+
+; Collect the heap.  The heap is counted next after as many frames as this
+; collect came after.
 (def %collect!
   (fn (_ kept)
-    ((fn (_ t0)
+    ((fn (_ t0 since)
        (do (Heap collect)
-           (%set-first! (rest kept) (%since t0))
-           (%set-first! (first kept) (Heap count))))
-     (Sys time-of-day))))
+           (%set-first! kept (%since t0))
+           (%set-first! (List drop 2 kept) 0)
+           (%set-first! (List drop 3 kept) (if (int< 0 since) since 1))))
+     (Sys time-of-day) (List ref 2 kept))))
 
-; Collect after a frame when a collect as long as the last fits in what is
-; left of the frame's time, or when the objects made since the last have
-; reached the number it left: the heap is at most twice what is live.
+; After a frame: collect when a collect as long as the last fits in what is
+; left of the frame's time.  Failing that, once the frames to wait are
+; shown, count the heap, and collect when the objects made since the last
+; collect have reached the number the play began with; when they have not,
+; count again after as many frames more as have been shown.  The heap grows
+; to about twice what is live, three times at most.
 (def %tidy!
   (fn (_ s t0 started kept)
-    (when (if (int< (first (rest kept)) (%left s t0 started)) #t
-            (if (int< (int- (Heap count) (first (first kept))) (first (first kept))) #f #t))
-      (%collect! kept))))
+    (do (%set-first! (List drop 2 kept) (int+ (List ref 2 kept) 1))
+        (%set-first! (List drop 3 kept) (int- (List ref 3 kept) 1))
+        (match
+          ((int< (first kept) (%left s t0 started)) (%collect! kept))
+          ((int< 0 (List ref 3 kept)) ())
+          ((int< (int- (Heap count) (List ref 1 kept)) (List ref 1 kept))
+            (%set-first! (List drop 3 kept) (List ref 2 kept)))
+          (#t (%collect! kept))))))
 
 (def %play
   (fn (_ s figures animations seconds)
@@ -127,6 +145,7 @@
     (unless (%stopped? s)
       ((fn (_ t0 back c kept)
          (do (%collect! kept)
+             (%set-first! (rest kept) (Heap count))
              ((fn (self)
                 ((fn (_ gone)
                    (do (%show-over! s c back animations
@@ -141,7 +160,7 @@
        (Sys time-of-day)
        (%frame figures () %one (%width s) (%height s))
        (Canvas make (%width s) (%height s))
-       (pair (pair 0 ()) (pair 0 ()))))
+       (list 0 0 0 1)))
     (%after figures animations)))
 
 (def %wait
@@ -198,12 +217,14 @@
                        (param width INTEGER "The frame's width in pixels")
                        (param height INTEGER "The frame's height in pixels")
                        (param rate INTEGER "The most frames shown a second, 1 or more"))
-      (doc "A stage: a window of FRONT's showing WIDTH x HEIGHT frames. Builds Shape's and Canvas's compiled loops first, where there is a JIT."
+      (doc "A stage: a window of FRONT's showing WIDTH x HEIGHT frames. Builds the compiled loops a play runs on first, where there is a JIT: Shape's, Figure's and Canvas's, and every kernel of Tensor's and Matrix's, which figures are moved by. That takes a few seconds once; left to themselves the kernels would each compile part way through a play."
         (returns LIST "(FRONT WINDOW WIDTH HEIGHT RATE STOPPED)")
         (sample "(do (import x/sys/web) (Scene open Web \"scene\" 854 480 15))" "a stage, its page's address on stderr"))
       (do (Shape jit!)
           (Figure jit!)
           (Canvas jit!)
+          (Tensor jit!)
+          (Matrix jit!)
           (list front (front open title width height 1) width height rate (pair #f ()))))
 
     (method play (self (param stage LIST "A stage, from open")
