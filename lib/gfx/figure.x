@@ -18,9 +18,9 @@
 ; is a function of progress, 0 to 1, answering the figure to draw then.
 ;
 ; The arithmetic on points is Matrix's, a few runs a figure however many
-; its points or its paths.  A figure is drawn by Shape, its points turned
-; to 1/256 of a pixel first: its closed paths filled together, then every
-; path stroked together.
+; its points or its paths.  A figure is drawn by Shape's paths!, its points
+; turned to 1/256 of a pixel first by a kernel over the matrix's doubles.
+; Its closed paths are filled together, then every path stroked together.
 (module gfx/figure)
 
 (import gfx/canvas)
@@ -29,8 +29,11 @@
 (import x/num/float Float float-of f-add f-sub f-mul f-div f-lt fsin fcos)
 (import x/num/tensor)
 (import x/num/matrix)
+(import x/tool/compiled)
+(import x/tool/word-form word-form-pure)
+(import x/codec/bytes)
 
-(import x/core/doors char->int int& int* int+ int- int/ int< int= str-byte-len str-byte-ref)
+(import x/core/doors char->int int& int* int+ int- int->ptr int/ int< int= obj-ref ptr->int ptr-ref-word str->ptr str-byte-len str-byte-ref)
 
 (def %fail (fn (_ what) (Err raise (lit value) (Str8 append "Figure: " what) ())))
 
@@ -320,9 +323,106 @@
     (list (first c) (first (rest c)) (first (rest (rest c)))
           (%mix-int (first (rest (rest (rest c)))) 0 t))))
 
-; --- Drawing ---------------------------------------------------------------
+; --- Placing, as a form ----------------------------------------------------
+;
+; A figure's points turned to 1/256 of a pixel.  K rows of two doubles at
+; P, x then y, go to two words each at O: x times the double at C plus the
+; third there, y times the second plus the fourth, each cut to a whole
+; number toward zero as Float's ->int cuts it.  The rows are met last
+; first.  Written once as a function over addresses (x/tool/word-form) and
+; compiled the way Shape's kernels are, adopted only after the compiled
+; one writes what the pure one writes.
 
-(def %join (fn (self a b) (if (null? a) b (pair (first a) (self (rest a) b)))))
+(def %place-form
+  (lit
+    (fn (self c p o k)
+      (if (< 0 k)
+        (do (%mem-set-at! o (* 2 (- k 1)) (f->i (f+ (f* (f-ref p (* 2 (- k 1))) (f-ref c 0)) (f-ref c 2))))
+            (%mem-set-at! o (+ (* 2 (- k 1)) 1) (f->i (f+ (f* (f-ref p (+ (* 2 (- k 1)) 1)) (f-ref c 1)) (f-ref c 3))))
+            (self c p o (- k 1)))
+        0))))
+
+(def %place-pure (word-form-pure %place-form))
+(def %k-place %place-pure)
+
+(def %at (fn (_ buf) (ptr->int (str->ptr buf))))
+(def %zeros (fn (_ n) (first (Bytes zeros n))))
+(def %double! (word-form-pure (lit (fn (_ a i v) (f-set! a i v)))))
+
+; The doubles XS in a fresh buffer.
+(def %doubles
+  (fn (_ xs)
+    ((fn (_ b)
+       (do ((fn (self i xs) (unless (null? xs) (do (%double! (%at b) i (first (first xs))) (self (int+ i 1) (rest xs))))) 0 xs)
+           b))
+     (%zeros (int* 8 (List length xs))))))
+
+; The N points at words of A as a list, each (X . Y).
+(def %pairs-at
+  (fn (_ a n)
+    ((fn (self k acc)
+       (if (int< k 0)
+         acc
+         (self (int- k 1)
+               (pair (pair (ptr-ref-word (int->ptr a) (int* (int* 2 k) %word-size))
+                           (ptr-ref-word (int->ptr a) (int* (int+ (int* 2 k) 1) %word-size)))
+                     acc))))
+     (int- n 1) ())))
+
+; Five rows, of either sign and with fractions, placed by K: the words.
+(def %place-check
+  (fn (_ k)
+    ((fn (_ c p o)
+       (do (k (%at c) (%at p) (%at o) 5)
+           (%pairs-at (%at o) 5)))
+     (%doubles (list (float-of 2880) (float-of -2880) (f-div (float-of 327681) %two) (float-of 92160)))
+     (%doubles (List map (fn (_ n) (f-div (float-of n) (float-of 7))) (list 0 3 -3 22 -22 1 -1 50 -50 7)))
+     (%zeros (int* 10 %word-size)))))
+
+; Canvas's bar: a build is tried once this many points have been placed.
+(def %jit-threshold 65536)
+(def %placed-points 0)
+(def %entry ())
+
+(def %jit-try!
+  (fn (_)
+    (when (null? %entry)
+      (set! %entry
+        (Compiled make-on-demand (lit figure) (list %place-pure)
+          (fn (_)
+            (import x/tool/word-form-jit)
+            ((prim-ref (lit word-form) (lit jit-make)) (list %place-form)
+              (fn (_ engine) (equal? (%place-check %place-pure) (%place-check (first engine))))))
+          (fn (_ ks) (set! %k-place (first ks))))))
+    ((fn (_ entry)
+       (when (eq? (entry state) (lit interpreted)) (entry compile!))
+       (eq? (entry state) (lit compiled)))
+     %entry)))
+
+; The rows of the Matrix M placed: a list of (X . Y) in 1/256 of a pixel.
+; The kernel reads the matrix's own doubles, which are met in row order
+; once it is contiguous f64 (Tensor's state, as x/codec/safetensors reads
+; it).
+(def %placed
+  (fn (_ m sx sy dx dy)
+    ((fn (_ f st)
+       ((fn (_ src)
+          ((fn (_ n)
+             (if (int< n 1)
+               ()
+               ((fn (_ c o)
+                  (do (%k-place (%at c) ((obj-ref f 13) src) (%at o) n)
+                      (when (null? %entry)
+                        (do (set! %placed-points (int+ %placed-points n))
+                            (unless (int< %placed-points %jit-threshold) (%jit-try!))))
+                      (%pairs-at (%at o) n)))
+                (%doubles (list sx sy dx dy))
+                (%zeros (int* (int* 2 n) %word-size)))))
+           (first (first (rest src)))))
+        (if (if (eq? (first st) (lit f64)) ((obj-ref f 3) st) #f) st ((obj-ref f 10) st (lit f64)))))
+     (Tensor %fast) (m %st))))
+
+; --- Drawing ---------------------------------------------------------------
 
 ; A to B by F / 256, in whole numbers.
 (def %step
@@ -330,75 +430,62 @@
     (pair (int+ (first a) (int/ (int* (int- (first b) (first a)) f) 256))
           (int+ (rest a) (int/ (int* (int- (rest b) (rest a)) f) 256)))))
 
-; The points of the chain after P: WHOLE curves entire, then F / 256 of
-; the next.  MORE is the rows after P.
-(def %trace
+; The control points of the chain after P: WHOLE curves as they are, then
+; the first F / 256 of the next as a curve of its own.  MORE is the rows
+; after P.
+(def %part
   (fn (self p more whole f)
     (if (null? more)
       ()
       ((fn (_ c1 c2 p3)
          (match
-           ((int< 0 whole)
-             (%join (rest (Shape cubic p c1 c2 p3))
-                    (self p3 (rest (rest (rest more))) (int- whole 1) f)))
+           ((int< 0 whole) (pair c1 (pair c2 (pair p3 (self p3 (rest (rest (rest more))) (int- whole 1) f)))))
            ((int< 0 f)
              ((fn (_ a b c)
-                ((fn (_ ab bc) (rest (Shape cubic p a ab (%step ab bc f))))
+                ((fn (_ ab bc) (list a ab (%step ab bc f)))
                  (%step a b f) (%step b c f)))
               (%step p c1 f) (%step c1 c2 f) (%step c2 p3 f)))
            (#t ())))
        (first more) (first (rest more)) (first (rest (rest more)))))))
 
-; Whether every point of LINE is its first: such a path draws nothing.
-(def %still?
-  (fn (_ line)
-    ((fn (self p more)
-       (match ((null? more) #t)
-              ((if (int= (first p) (first (first more))) (int= (rest p) (rest (first more))) #f) (self p (rest more)))
-              (#t #f)))
-     (first line) (rest line))))
-
-; The paths' lines to draw with LEFT of the drawing left, in 1/256 of a
-; curve: each (CLOSED WHOLE . POINTS), CLOSED the path's own, WHOLE #t when
-; all of it is drawn.  PTS is the points of every path, in order.
-(def %lines
+; The paths to draw with LEFT of the drawing left, in 1/256 of a curve: each
+; (CLOSED WHOLE . POINTS), CLOSED the path's own, WHOLE #t when all of it is
+; drawn, and POINTS the chain of the part drawn.  PTS is the points of
+; every path, in order.
+(def %chains
   (fn (self paths pts left)
     (if (if (null? paths) #t (int< left 1))
       ()
       ((fn (_ s all)
          ((fn (_ part)
-            ((fn (_ line more)
-               (if (%still? line) more (pair (pair (rest (first paths)) (pair (int= part all) line)) more)))
-             (pair (first (first s))
-                   (%trace (first (first s)) (rest (first s)) (int/ part 256) (int- part (int* 256 (int/ part 256)))))
-             (self (rest paths) (rest s) (int- left part))))
+            (pair (pair (rest (first paths))
+                        (pair (int= part all)
+                              (pair (first (first s))
+                                    (%part (first (first s)) (rest (first s)) (int/ part 256) (int- part (int* 256 (int/ part 256)))))))
+                  (self (rest paths) (rest s) (int- left part))))
           (if (int< left all) left all)))
        (%split (first (first paths)) pts)
        (int* 256 (%curves-of (first (first paths))))))))
+
+(def %alpha (fn (_ c) (first (rest (rest (rest c))))))
 
 (def %draw!
   (fn (_ c fig)
     (def w (first c))
     (def h (first (rest c)))
     (def unit (float-of (int* 32 h)))
-    (def placed
-      (((%points fig) mul (%row unit (%neg unit)))
-        add (%row (float-of (int* 128 w)) (float-of (int* 128 h)))))
-    (def pts
-      (List map (fn (_ r) (pair (Float ->int (first r)) (Float ->int (first (rest r))))) (placed ->list)))
+    (def down (%neg unit))
+    (def x0 (float-of (int* 128 w)))
+    (def y0 (float-of (int* 128 h)))
+    (def pts (%placed (%points fig) unit down x0 y0))
     (def all
       (List fold (fn (_ n p) (int+ n (int* 256 (%curves-of (first p))))) 0 (%paths fig)))
     (def share (Float ->int (f-mul (%drawn fig) (float-of all))))
-    (def lines (%lines (%paths fig) pts (if (int< share all) share all)))
     (def wide (Float ->int (f-mul (%width fig) unit)))
-    (def outlines
-      (List fold (fn (_ out l) (if (first l) (pair (rest (rest l)) out) out)) () lines))
-    (when (if (null? outlines) #f (int< 0 (first (rest (rest (rest (%fill fig)))))))
-      (Shape fill! c outlines (%fill fig)))
-    (when (if (null? lines) #f (if (int< 1 wide) (int< 0 (first (rest (rest (rest (%stroke fig)))))) #f))
-      (Shape strokes! c
-        (List map (fn (_ l) (pair (if (first l) (first (rest l)) #f) (rest (rest l)))) lines)
-        wide (%stroke fig)))
+    (def fill (if (int< 0 (%alpha (%fill fig))) (%fill fig) ()))
+    (def stroke (if (if (int< 1 wide) (int< 0 (%alpha (%stroke fig))) #f) (%stroke fig) ()))
+    (unless (if (null? fill) (null? stroke) #f)
+      (Shape paths! c (%chains (%paths fig) pts (if (int< share all) share all)) fill stroke wide))
     c))
 
 ; --- Labels ----------------------------------------------------------------
@@ -583,7 +670,13 @@
       (doc "Draw the figure on the canvas, the canvas's height 8 units and its middle 0 0: its closed paths filled together, then every path stroked together over them. Only the share drawn is traced; a closed path all drawn is closed, and a path whose points are one point draws nothing."
         (returns LIST "The canvas")
         (example "(do (import gfx/canvas) (Canvas pixel (Figure draw! (Canvas make 8 8) (Figure fill (Figure square 4) (list 9 8 7))) 4 4))" "(9 8 7 255)"))
-      (%draw! c fig))))
+      (%draw! c fig))
+
+    (method jit! (self)
+      (doc "Build and adopt the compiled loop that turns a figure's points to pixels (JIT; ARM64 and x86-64 backends) now, if it writes the check points exactly as the pure-x loop does. Idempotent. Answers #t when it is in use, #f when there is no JIT or the loops differ; a figure is drawn the same either way."
+        (returns BOOL "#t when the compiled loop is in use")
+        (sample "(Figure jit!)" "#t"))
+      (%jit-try!))))
 
 (doc (provide gfx/figure Figure)
   "Figures for a scene: paths of curves with a fill and a stroke, made (circle, square, triangle, polygon, line, arrow, label), placed (shift, scale, rotate, next-to, onto), animated (morph, turn, create, fade-out) and drawn on a canvas (draw!)."

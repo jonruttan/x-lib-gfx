@@ -190,9 +190,11 @@ Radius 100 pixels: 16 lines, every point within 16/256 of the radius.
       (Shape stroke! c (list (pair 700 3000) (pair 5000 3500) (pair 5600 500)) 700 (list 10 200 10 200) #t)
       c))
   (def pure (scene))
-  (if (Shape jit!)
-    (mem-cmp (str->ptr (List ref 2 pure)) (str->ptr (List ref 2 (scene))) (* 4 24 16))
-    0))
+  (match
+    ((Shape jit!) (mem-cmp (str->ptr (List ref 2 pure)) (str->ptr (List ref 2 (scene))) (* 4 24 16)))
+    ; Where Canvas's loops compile, Shape's must too.
+    ((Canvas jit!) (lit refused))
+    (#t 0)))
 ```
 ---
     0
