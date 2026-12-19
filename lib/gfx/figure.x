@@ -18,8 +18,9 @@
 ; is a function of progress, 0 to 1, answering the figure to draw then.
 ;
 ; The arithmetic on points is Matrix's, a few runs a figure however many
-; its points or its paths.  A figure is drawn by Shape's paths!, its points
-; turned to 1/256 of a pixel first by a kernel over the matrix's doubles.
+; its points or its paths.  A figure is drawn by Shape's packed!, its points
+; turned to 1/256 of a pixel first by a kernel over the matrix's doubles,
+; straight into the buffer Shape cuts curves from.
 ; Its closed paths are filled together, then every path stroked together.
 (module gfx/figure)
 
@@ -33,7 +34,7 @@
 (import x/tool/word-form word-form-pure)
 (import x/codec/bytes)
 
-(import x/core/doors char->int int& int* int+ int- int->ptr int/ int< int= obj-ref ptr->int ptr-ref-word str->ptr str-byte-len str-byte-ref)
+(import x/core/doors char->int int& int* int+ int- int->ptr int/ int< int= obj-ref ptr->int ptr-ref-word ptr-set-word! str->ptr str-byte-len str-byte-ref)
 
 (def %fail (fn (_ what) (Err raise (lit value) (Str8 append "Figure: " what) ())))
 
@@ -357,16 +358,16 @@
            b))
      (%zeros (int* 8 (List length xs))))))
 
-; The N points at words of A as a list, each (X . Y).
+; The point at word W of A, (X . Y).
+(def %point-at
+  (fn (_ a w)
+    (pair (ptr-ref-word (int->ptr a) (int* w %word-size))
+          (ptr-ref-word (int->ptr a) (int* (int+ w 1) %word-size)))))
+
+; The N points at words of A as a list.
 (def %pairs-at
   (fn (_ a n)
-    ((fn (self k acc)
-       (if (int< k 0)
-         acc
-         (self (int- k 1)
-               (pair (pair (ptr-ref-word (int->ptr a) (int* (int* 2 k) %word-size))
-                           (ptr-ref-word (int->ptr a) (int* (int+ (int* 2 k) 1) %word-size)))
-                     acc))))
+    ((fn (self k acc) (if (int< k 0) acc (self (int- k 1) (pair (%point-at a (int* 2 k)) acc))))
      (int- n 1) ())))
 
 ; Five rows, of either sign and with fractions, placed by K: the words.
@@ -399,10 +400,11 @@
        (eq? (entry state) (lit compiled)))
      %entry)))
 
-; The rows of the Matrix M placed: a list of (X . Y) in 1/256 of a pixel.
-; The kernel reads the matrix's own doubles, which are met in row order
-; once it is contiguous f64 (Tensor's state, as x/codec/safetensors reads
-; it).
+; The rows of the Matrix M placed, packed for Shape's packed!: (BUFFER .
+; FIRST), each row two words from word FIRST, X then Y in 1/256 of a pixel;
+; () for no rows.  The kernel reads the matrix's own doubles, which are met
+; in row order once it is contiguous f64 (Tensor's state, as
+; x/codec/safetensors reads it).
 (def %placed
   (fn (_ m sx sy dx dy)
     ((fn (_ f st)
@@ -410,14 +412,14 @@
           ((fn (_ n)
              (if (int< n 1)
                ()
-               ((fn (_ c o)
-                  (do (%k-place (%at c) ((obj-ref f 13) src) (%at o) n)
+               ((fn (_ c room)
+                  (do (%k-place (%at c) ((obj-ref f 13) src) (int+ (%at (first room)) (int* (rest room) %word-size)) n)
                       (when (null? %entry)
                         (do (set! %placed-points (int+ %placed-points n))
                             (unless (int< %placed-points %jit-threshold) (%jit-try!))))
-                      (%pairs-at (%at o) n)))
+                      room))
                 (%doubles (list sx sy dx dy))
-                (%zeros (int* (int* 2 n) %word-size)))))
+                (Shape room n))))
            (first (first (rest src)))))
         (if (if (eq? (first st) (lit f64)) ((obj-ref f 3) st) #f) st ((obj-ref f 10) st (lit f64)))))
      (Tensor %fast) (m %st))))
@@ -430,41 +432,45 @@
     (pair (int+ (first a) (int/ (int* (int- (first b) (first a)) f) 256))
           (int+ (rest a) (int/ (int* (int- (rest b) (rest a)) f) 256)))))
 
-; The control points of the chain after P: WHOLE curves as they are, then
-; the first F / 256 of the next as a curve of its own.  MORE is the rows
-; after P.
-(def %part
-  (fn (self p more whole f)
-    (if (null? more)
-      ()
-      ((fn (_ c1 c2 p3)
-         (match
-           ((int< 0 whole) (pair c1 (pair c2 (pair p3 (self p3 (rest (rest (rest more))) (int- whole 1) f)))))
-           ((int< 0 f)
-             ((fn (_ a b c)
-                ((fn (_ ab bc) (list a ab (%step ab bc f)))
-                 (%step a b f) (%step b c f)))
-              (%step p c1 f) (%step c1 c2 f) (%step c2 p3 f)))
-           (#t ())))
-       (first more) (first (rest more)) (first (rest (rest more)))))))
+(def %point!
+  (fn (_ a w p)
+    (do (ptr-set-word! (int->ptr a) (int* w %word-size) (first p))
+        (ptr-set-word! (int->ptr a) (int* (int+ w 1) %word-size) (rest p)))))
 
-; The paths to draw with LEFT of the drawing left, in 1/256 of a curve: each
-; (CLOSED WHOLE . POINTS), CLOSED the path's own, WHOLE #t when all of it is
-; drawn, and POINTS the chain of the part drawn.  PTS is the points of
-; every path, in order.
-(def %chains
-  (fn (self paths pts left)
+; The curve whose P0 is at word W of A made its own first F / 256: its C1,
+; C2 and P3 written over.
+(def %cut!
+  (fn (_ a w f)
+    ((fn (_ p c1 c2 p3)
+       ((fn (_ x y z)
+          ((fn (_ xy yz)
+             (do (%point! a (int+ w 2) x)
+                 (%point! a (int+ w 4) xy)
+                 (%point! a (int+ w 6) (%step xy yz f))))
+           (%step x y f) (%step y z f)))
+        (%step p c1 f) (%step c1 c2 f) (%step c2 p3 f)))
+     (%point-at a w) (%point-at a (int+ w 2)) (%point-at a (int+ w 4)) (%point-at a (int+ w 6)))))
+
+; The paths to draw with LEFT of the drawing left, in 1/256 of a curve,
+; their points packed in order from word W of A: each (CLOSED WHOLE FIRST
+; . CURVES), CLOSED the path's own, WHOLE #t when all of it is drawn, and
+; CURVES the curves of the part drawn after the point at word FIRST.  The
+; curve the drawing ends inside is cut where it ends; the paths after it
+; are left out.
+(def %spans
+  (fn (self a paths w left)
     (if (if (null? paths) #t (int< left 1))
       ()
-      ((fn (_ s all)
+      ((fn (_ rows all)
          ((fn (_ part)
-            (pair (pair (rest (first paths))
-                        (pair (int= part all)
-                              (pair (first (first s))
-                                    (%part (first (first s)) (rest (first s)) (int/ part 256) (int- part (int* 256 (int/ part 256)))))))
-                  (self (rest paths) (rest s) (int- left part))))
+            ((fn (_ whole f)
+               (do (when (int< 0 f) (%cut! a (int+ w (int* 6 whole)) f))
+                   (pair (pair (rest (first paths))
+                               (pair (int= part all) (pair w (if (int< 0 f) (int+ whole 1) whole))))
+                         (self a (rest paths) (int+ w (int* 2 rows)) (int- left part)))))
+             (int/ part 256) (int- part (int* 256 (int/ part 256)))))
           (if (int< left all) left all)))
-       (%split (first (first paths)) pts)
+       (first (first paths))
        (int* 256 (%curves-of (first (first paths))))))))
 
 (def %alpha (fn (_ c) (first (rest (rest (rest c))))))
@@ -477,15 +483,17 @@
     (def down (%neg unit))
     (def x0 (float-of (int* 128 w)))
     (def y0 (float-of (int* 128 h)))
-    (def pts (%placed (%points fig) unit down x0 y0))
+    (def room (%placed (%points fig) unit down x0 y0))
     (def all
       (List fold (fn (_ n p) (int+ n (int* 256 (%curves-of (first p))))) 0 (%paths fig)))
     (def share (Float ->int (f-mul (%drawn fig) (float-of all))))
     (def wide (Float ->int (f-mul (%width fig) unit)))
     (def fill (if (int< 0 (%alpha (%fill fig))) (%fill fig) ()))
     (def stroke (if (if (int< 1 wide) (int< 0 (%alpha (%stroke fig))) #f) (%stroke fig) ()))
-    (unless (if (null? fill) (null? stroke) #f)
-      (Shape paths! c (%chains (%paths fig) pts (if (int< share all) share all)) fill stroke wide))
+    (unless (if (null? room) #t (if (null? fill) (null? stroke) #f))
+      (Shape packed! c (first room)
+        (%spans (%at (first room)) (%paths fig) (rest room) (if (int< share all) share all))
+        fill stroke wide))
     c))
 
 ; --- Labels ----------------------------------------------------------------

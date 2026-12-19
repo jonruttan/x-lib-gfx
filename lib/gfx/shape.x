@@ -748,26 +748,18 @@
 
 ; --- Curves ----------------------------------------------------------------
 
-; CHAINS, each a list of points, P0 then C1 C2 P3 a curve, cut flat and
-; packed as lines: each line its count, P0 and the end of each flat piece.
-; Unless ALL, a chain whose points are all its first is left out.  Answers
-; (BUFFER . KEPT), as %pack-lists does.
-(def %flatten
-  (fn (_ chains all)
-    (def rows (List fold (fn (_ n ch) (int+ n (List length ch))) 0 chains))
-    (def bb (%words (int+ 256 (int* 2 rows))))
+; Chains of curves, P0 then C1 C2 P3 a curve, cut flat and packed as
+; lines: each line its count, P0 and the end of each flat piece.  BB holds
+; the chains' points, two words each, the words before the first the
+; kernel's own (%room), and SPANS is each chain's first word and count of
+; curves, (WORD . CURVES), or () for no points.  Unless ALL, a chain whose
+; points are all its first is left out.  Answers (BUFFER . KEPT), as
+; %pack-lists does.
+(def %flatten-spans
+  (fn (_ bb spans all)
     (def b (%at bb))
     (def ss (%words (List length %flat-fields)))
     (def s (%at ss))
-    ; Each chain's first word and count of curves, or () for no points.
-    (def spans
-      ((fn (self chs at)
-         (match
-           ((null? chs) ())
-           ((null? (first chs)) (pair () (self (rest chs) at)))
-           (#t (pair (pair at (int/ (int- (List length (first chs)) 1) 3))
-                     (self (rest chs) (%pack-points! b at (first chs)))))))
-       chains 256))
     ; One chain cut, its points from word OUT of O: (OUT . MOVED).
     (def run!
       (fn (_ span o out write)
@@ -807,6 +799,34 @@
                0 entries)
              (pair lb (List map first entries))))
        (%words n)))))
+
+; The word a chain's first point is packed at: the words before it are the
+; cutting kernel's own.
+(def %lead 256)
+
+; A zeroed buffer with room for ROWS points after the kernel's words.
+(def %room (fn (_ rows) (%words (int+ %lead (int* 2 rows)))))
+
+; CHAINS, each a list of points, packed for %flatten-spans: (BUFFER .
+; SPANS).
+(def %pack-chains
+  (fn (_ chains)
+    ((fn (_ bb)
+       (pair bb
+         ((fn (self chs at)
+            (match
+              ((null? chs) ())
+              ((null? (first chs)) (pair () (self (rest chs) at)))
+              (#t (pair (pair at (int/ (int- (List length (first chs)) 1) 3))
+                        (self (rest chs) (%pack-points! (%at bb) at (first chs)))))))
+          chains %lead)))
+     (%room (List fold (fn (_ n ch) (int+ n (List length ch))) 0 chains)))))
+
+; As %flatten-spans, of CHAINS, each a list of points.
+(def %flatten
+  (fn (_ chains all)
+    ((fn (_ packed) (%flatten-spans (first packed) (rest packed) all))
+     (%pack-chains chains))))
 
 ; --- Strokes ---------------------------------------------------------------
 
@@ -878,18 +898,19 @@
                 colour))
      (%pack-lists (List map rest lines)))))
 
-; PATHS, each (CLOSED WHOLE . POINTS), POINTS a chain of curves: the closed
-; ones filled in FILL, then every one stroked WIDTH wide in STROKE.
-(def %paths!
-  (fn (_ c paths fill stroke width)
+; PATHS, each (CLOSED WHOLE . SPAN), SPAN a chain of curves packed in BB as
+; %flatten-spans takes one: the closed ones filled in FILL, then every one
+; stroked WIDTH wide in STROKE.
+(def %packed!
+  (fn (_ c bb paths fill stroke width)
     (def closed? (fn (self ps) (match ((null? ps) #t) ((first (first ps)) (self (rest ps))) (#t #f))))
-    (def chains (List map (fn (_ p) (rest (rest p))) paths))
-    (def lines (if (if (null? stroke) (closed? paths) #t) (%flatten chains #f) ()))
+    (def spans (List map (fn (_ p) (rest (rest p))) paths))
+    (def lines (if (if (null? stroke) (closed? paths) #t) (%flatten-spans bb spans #f) ()))
     (unless (null? fill)
       (%fill! c
         (first (if (closed? paths)
                  lines
-                 (%flatten (%kept chains (List map first paths)) #f)))
+                 (%flatten-spans bb (%kept spans (List map first paths)) #f)))
         fill))
     (unless (null? stroke)
       (%stamp! c
@@ -898,6 +919,15 @@
           width (first c) (first (rest c)))
         stroke))
     c))
+
+; As %packed!, PATHS each (CLOSED WHOLE . POINTS), POINTS a list.
+(def %paths!
+  (fn (_ c paths fill stroke width)
+    ((fn (_ packed)
+       (%packed! c (first packed)
+         (List map (fn (_ p span) (pair (first p) (pair (first (rest p)) span))) paths (rest packed))
+         fill stroke width))
+     (%pack-chains (List map (fn (_ p) (rest (rest p))) paths)))))
 
 (def-class Shape ()
   (doc "Outlines filled and stroked on a canvas, their edges anti-aliased. A point is (X . Y), each in 1/256 of a pixel; a contour is a list of points, closed from its last to its first. An outline's coverage is gathered into a mask and the mask drawn by (Canvas stamp!). The loops that cut curves flat, outline strokes, walk the edges and sum their areas into the mask are compiled once a process when they have done 65,536 steps, a step a mask's pixel or a word of points written, and only after they agree with the pure-x loops."
@@ -949,6 +979,24 @@
         (example "(do (import gfx/canvas) (Canvas pixel (Shape paths! (Canvas make 4 4) (list (list #t #t (pair 256 256) (pair 427 256) (pair 597 256) (pair 768 256) (pair 768 427) (pair 768 597) (pair 768 768) (pair 597 768) (pair 427 768) (pair 256 768) (pair 256 597) (pair 256 427) (pair 256 256))) (list 9 8 7) () 2) 2 2))" "(9 8 7 255)"))
       (when (if (null? stroke) #f (int< width 2)) (%fail "paths!: WIDTH is at least 2"))
       (%paths! c paths fill stroke width))
+
+    (method room (self (param rows INTEGER "How many points to make room for"))
+      (doc "A zeroed buffer for packed!, and the word its first point goes at: a point is two words, X then Y in 1/256 of a pixel, and a path's points follow one another."
+        (returns LIST "(BUFFER . FIRST)")
+        (example "(rest (Shape room 4))" "256"))
+      (pair (%room rows) %lead))
+
+    (method packed! (self (param c LIST "The canvas drawn on")
+                          (param buffer STRING "The paths' points, in a buffer room made")
+                          (param paths LIST "Paths, each (CLOSED WHOLE FIRST . CURVES): the word its first point is at and how many cubic curves follow it, three points a curve")
+                          (param fill LIST "(R G B) or (R G B A), or nil for no fill")
+                          (param stroke LIST "(R G B) or (R G B A), or nil for no stroke")
+                          (param width INTEGER "The stroke's width in 1/256 of a pixel, 2 or more"))
+      (doc "Draw PATHS as paths! draws them, their points already packed in BUFFER: no list of points is made. Raises when there is a stroke and WIDTH is less than 2."
+        (returns LIST "The canvas")
+        (sample "(Shape packed! canvas buffer (list (pair #t (pair #t (pair 256 4)))) (list 9 8 7) () 2)" "the canvas, the path filled"))
+      (when (if (null? stroke) #f (int< width 2)) (%fail "packed!: WIDTH is at least 2"))
+      (%packed! c buffer paths fill stroke width))
 
     (method cubic (self (param p0 LIST "The start, (X . Y)")
                         (param p1 LIST "The first control point")
