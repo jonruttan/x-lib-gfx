@@ -309,7 +309,7 @@
 
 (def stage-live
   (fn (_ front title steps)
-    (def stage (Scene open front title 1280 720 15))
+    (def stage (Scene open front title 1280 720 20))
     ; An empty stage first, long enough to open the page or the window.
     (Scene wait stage () 4)
     (stage-run steps
