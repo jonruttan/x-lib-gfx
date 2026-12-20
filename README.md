@@ -44,7 +44,10 @@ A bundle that depends on it says so in its `bundle.xon`:
 `unit-and-object.x`, `atom-type-pair.x`, `nil-and-list.x`, `flags.x`,
 `heap-chain.x`, `base-tree.x` and `mark-and-sweep.x`. The last seven are
 episodes of a series on how x is built, and draw with what `stage.x`
-defines.
+defines. Each writes stills by default; `SCENES=web` and `SCENES=sdl` play it
+live in a browser tab or an SDL window, through
+[x-lib-window](https://github.com/jonruttan/x-lib-window)'s `window/web` and
+`window/sdl`, which must be installed for those two.
 
 ## Working on it
 

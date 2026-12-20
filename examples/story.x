@@ -240,7 +240,7 @@
 ((fn (_ how)
    (match
      ((null? how) (story-still))
-     ((str=? how "web") (do (import x/sys/web) (story-live Web)))
-     ((str=? how "sdl") (do (import x/sys/sdl) (story-live Sdl)))
+     ((str=? how "web") (do (import window/web) (story-live Web)))
+     ((str=? how "sdl") (do (import window/sdl) (story-live Sdl)))
      (#t (story-still))))
  (Sys getenv "SCENES"))

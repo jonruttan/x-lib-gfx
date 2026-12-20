@@ -128,7 +128,7 @@
 ((fn (_ how)
    (match
      ((null? how) (draw-stills))
-     ((str=? how "web") (do (import x/sys/web) (play-live Web)))
-     ((str=? how "sdl") (do (import x/sys/sdl) (play-live Sdl)))
+     ((str=? how "web") (do (import window/web) (play-live Web)))
+     ((str=? how "sdl") (do (import window/sdl) (play-live Sdl)))
      (#t (draw-stills))))
  (Sys getenv "SCENES"))
