@@ -5,8 +5,8 @@
 ; high whatever the canvas (gfx/figure).
 ;
 ; A stage is where frames are shown: (FRONT WINDOW WIDTH HEIGHT RATE
-; STOPPED).  FRONT is a class that answers Sdl's messages (x/sys/sdl,
-; x/sys/web, x/sys/linux); open, show!, poll and close are the four sent.
+; STOPPED).  FRONT is a class that answers Sdl's messages (window/sdl,
+; window/web, window/linux); open, show!, poll and close are the four sent.
 ; RATE is the most frames shown a second.  STOPPED is a cell, #t once the
 ; window was closed: playing and waiting on a stopped stage show nothing
 ; and answer at once, so a script of scenes runs out.
@@ -219,7 +219,7 @@
                        (param rate INTEGER "The most frames shown a second, 1 or more"))
       (doc "A stage: a window of FRONT's showing WIDTH x HEIGHT frames. Builds the compiled loops a play runs on first, where there is a JIT: Shape's, Figure's and Canvas's, and every kernel of Tensor's and Matrix's, which figures are moved by. That takes a few seconds once; left to themselves the kernels would each compile part way through a play."
         (returns LIST "(FRONT WINDOW WIDTH HEIGHT RATE STOPPED)")
-        (sample "(do (import x/sys/web) (Scene open Web \"scene\" 854 480 15))" "a stage, its page's address on stderr"))
+        (sample "(do (import window/web) (Scene open Web \"scene\" 854 480 15))" "a stage, its page's address on stderr"))
       (do (Shape jit!)
           (Figure jit!)
           (Canvas jit!)

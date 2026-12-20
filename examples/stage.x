@@ -325,7 +325,7 @@
     ((fn (_ how)
        (match
          ((null? how) (still (stage-run steps (fn (_ figures animations seconds) figures) (fn (_ figures seconds) figures))))
-         ((str=? how "web") (do (import x/sys/web) (stage-live Web title steps)))
-         ((str=? how "sdl") (do (import x/sys/sdl) (stage-live Sdl title steps)))
+         ((str=? how "web") (do (import window/web) (stage-live Web title steps)))
+         ((str=? how "sdl") (do (import window/sdl) (stage-live Sdl title steps)))
          (#t (still (stage-run steps (fn (_ figures animations seconds) figures) (fn (_ figures seconds) figures))))))
      (Sys getenv "SCENES"))))
