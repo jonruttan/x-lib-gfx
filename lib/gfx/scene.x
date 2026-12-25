@@ -87,13 +87,22 @@
     ((%front s) show! (%window s)
       (first (rest (rest (%frame figures animations progress (%width s) (%height s))))))))
 
+; Each of ANIMATIONS' figure at PROGRESS drawn on C.  A frame of a play
+; walks its lists itself: a send to List makes some 200 objects before it
+; meets an item.
+(def %draw-each!
+  (fn (self c animations progress)
+    (unless (null? animations)
+      (do (Figure draw! c ((first animations) progress))
+          (self c (rest animations) progress)))))
+
 ; A frame from BACK, the frame of the figures that do not change: C, a
 ; canvas the play keeps, made a copy of it with the animations' figures
 ; drawn on.  The front end has what it shows by the time show! answers.
 (def %show-over!
   (fn (_ s c back animations progress)
     (do (Canvas copy! c 0 0 back 0 0 (%width s) (%height s))
-        (List for-each (fn (_ a) (Figure draw! c (a progress))) animations)
+        (%draw-each! c animations progress)
         ((%front s) show! (%window s) (first (rest (rest c)))))))
 
 ; The microseconds left of a frame's time, STARTED microseconds after T0.
@@ -113,14 +122,18 @@
 
 ; Collect the heap.  The heap is counted next after as many frames as this
 ; collect came after.
+(def %live (fn (_ kept) (first (rest kept))))
+(def %shown (fn (_ kept) (rest (rest kept))))
+(def %to-show (fn (_ kept) (rest (rest (rest kept)))))
+
 (def %collect!
   (fn (_ kept)
     ((fn (_ t0 since)
        (do (Heap collect)
            (%set-first! kept (%since t0))
-           (%set-first! (List drop 2 kept) 0)
-           (%set-first! (List drop 3 kept) (if (int< 0 since) since 1))))
-     (Sys time-of-day) (List ref 2 kept))))
+           (%set-first! (%shown kept) 0)
+           (%set-first! (%to-show kept) (if (int< 0 since) since 1))))
+     (Sys time-of-day) (first (%shown kept)))))
 
 ; After a frame: collect when a collect as long as the last fits in what is
 ; left of the frame's time.  Failing that, once the frames to wait are
@@ -130,13 +143,13 @@
 ; to about twice what is live, three times at most.
 (def %tidy!
   (fn (_ s t0 started kept)
-    (do (%set-first! (List drop 2 kept) (int+ (List ref 2 kept) 1))
-        (%set-first! (List drop 3 kept) (int- (List ref 3 kept) 1))
+    (do (%set-first! (%shown kept) (int+ (first (%shown kept)) 1))
+        (%set-first! (%to-show kept) (int- (first (%to-show kept)) 1))
         (match
           ((int< (first kept) (%left s t0 started)) (%collect! kept))
-          ((int< 0 (List ref 3 kept)) ())
-          ((int< (int- (Heap count) (List ref 1 kept)) (List ref 1 kept))
-            (%set-first! (List drop 3 kept) (List ref 2 kept)))
+          ((int< 0 (first (%to-show kept))) ())
+          ((int< (int- (Heap count) (%live kept)) (%live kept))
+            (%set-first! (%to-show kept) (first (%shown kept))))
           (#t (%collect! kept))))))
 
 (def %play

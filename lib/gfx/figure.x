@@ -73,14 +73,30 @@
 
 (def %curves-of (fn (_ rows) (int/ (int- rows 1) 3)))
 
+; A figure built or drawn walks its own lists by these: a send to List
+; makes some 200 objects before it meets an item.
+
+; A then B, and how many items L holds and N more.
+(def %joined (fn (self a b) (match ((null? a) b) (#t (pair (first a) (self (rest a) b))))))
+(def %count (fn (self l n) (match ((null? l) n) (#t (self (rest l) (int+ n 1))))))
+
+; The rows of every one of PARTS in order, and each part's (COUNT . CLOSED).
+(def %rows-of
+  (fn (self parts) (match ((null? parts) ()) (#t (%joined (first (first parts)) (self (rest parts)))))))
+
+(def %paths-of
+  (fn (self parts)
+    (match ((null? parts) ())
+           (#t (pair (pair (%count (first (first parts)) 0) (rest (first parts))) (self (rest parts)))))))
+
+(def %hairline (f-div %one (float-of 25)))
+
 ; A new figure's style: no fill, a white stroke 1/25 of a unit wide, all of
 ; it drawn.  PARTS is each path's (ROWS . CLOSED), ROWS here the rows
 ; themselves.
 (def %new
   (fn (_ parts)
-    (list (%matrix (List fold (fn (_ all p) (List append all (first p))) () parts))
-          (List map (fn (_ p) (pair (List length (first p)) (rest p))) parts)
-          %none %white (f-div %one (float-of 25)) %one)))
+    (list (%matrix (%rows-of parts)) (%paths-of parts) %none %white %hairline %one)))
 
 (def %colour
   (fn (_ c)
@@ -209,9 +225,17 @@
 (def %mix (fn (_ a b t) (f-add a (f-mul (f-sub b a) t))))
 
 (def %mix-int
-  (fn (_ a b t) (Float ->int (Float round (%mix (float-of a) (float-of b) t)))))
+  (fn (_ a b t)
+    (match ((int= a b) a)
+           (#t (Float ->int (Float round (%mix (float-of a) (float-of b) t)))))))
 
-(def %mix-colour (fn (_ a b t) (List map (fn (_ x y) (%mix-int x y t)) a b)))
+; A colour that does not change is not mixed, nor a part of one: a fade
+; changes one part of four.
+(def %mix-colour
+  (fn (self a b t)
+    (match ((same? a b) a)
+           ((null? a) ())
+           (#t (pair (%mix-int (first a) (first b) t) (self (rest a) (rest b) t))))))
 
 (def %mix-row (fn (_ a b t) (List map (fn (_ x y) (%mix x y t)) a b)))
 
@@ -350,13 +374,13 @@
 (def %zeros (fn (_ n) (first (Bytes zeros n))))
 (def %double! (word-form-pure (lit (fn (_ a i v) (f-set! a i v)))))
 
-; The doubles XS in a fresh buffer.
+; The N doubles XS in a fresh buffer.
 (def %doubles
-  (fn (_ xs)
+  (fn (_ xs n)
     ((fn (_ b)
        (do ((fn (self i xs) (unless (null? xs) (do (%double! (%at b) i (first (first xs))) (self (int+ i 1) (rest xs))))) 0 xs)
            b))
-     (%zeros (int* 8 (List length xs))))))
+     (%zeros (int* 8 n)))))
 
 ; The point at word W of A, (X . Y).
 (def %point-at
@@ -376,8 +400,8 @@
     ((fn (_ c p o)
        (do (k (%at c) (%at p) (%at o) 5)
            (%pairs-at (%at o) 5)))
-     (%doubles (list (float-of 2880) (float-of -2880) (f-div (float-of 327681) %two) (float-of 92160)))
-     (%doubles (List map (fn (_ n) (f-div (float-of n) (float-of 7))) (list 0 3 -3 22 -22 1 -1 50 -50 7)))
+     (%doubles (list (float-of 2880) (float-of -2880) (f-div (float-of 327681) %two) (float-of 92160)) 4)
+     (%doubles (List map (fn (_ n) (f-div (float-of n) (float-of 7))) (list 0 3 -3 22 -22 1 -1 50 -50 7)) 10)
      (%zeros (int* 10 %word-size)))))
 
 ; Canvas's bar: a build is tried once this many points have been placed.
@@ -418,7 +442,7 @@
                         (do (set! %placed-points (int+ %placed-points n))
                             (unless (int< %placed-points %jit-threshold) (%jit-try!))))
                       room))
-                (%doubles (list sx sy dx dy))
+                (%doubles (list sx sy dx dy) 4)
                 (Shape room n))))
            (first (first (rest src)))))
         (if (if (eq? (first st) (lit f64)) ((obj-ref f 3) st) #f) st ((obj-ref f 10) st (lit f64)))))
@@ -475,6 +499,14 @@
 
 (def %alpha (fn (_ c) (first (rest (rest (rest c))))))
 
+; The curves of PATHS in 1/256 of a curve, and N more.  A figure drawn
+; walks its own lists: a send to List makes some 200 objects before it
+; meets an item.
+(def %curves-in
+  (fn (self paths n)
+    (match ((null? paths) n)
+           (#t (self (rest paths) (int+ n (int* 256 (%curves-of (first (first paths))))))))))
+
 (def %draw!
   (fn (_ c fig)
     (def w (first c))
@@ -484,8 +516,7 @@
     (def x0 (float-of (int* 128 w)))
     (def y0 (float-of (int* 128 h)))
     (def room (%placed (%points fig) unit down x0 y0))
-    (def all
-      (List fold (fn (_ n p) (int+ n (int* 256 (%curves-of (first p))))) 0 (%paths fig)))
+    (def all (%curves-in (%paths fig) 0))
     (def share (Float ->int (f-mul (%drawn fig) (float-of all))))
     (def wide (Float ->int (f-mul (%width fig) unit)))
     (def fill (if (int< 0 (%alpha (%fill fig))) (%fill fig) ()))

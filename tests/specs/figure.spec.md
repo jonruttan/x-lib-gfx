@@ -105,6 +105,21 @@ The circle's first point is 1 0 and the square's 2 2.
 ---
     ((-1.0 -1.0 1.0 1.0) (200 0 0 255) (-2.0 -2.0 2.0 2.0) (0 100 0 255) 1.5 1.0 (100 50 0 255))
 
+### a figure comes back from faded out: its stroke's alpha goes from 0 to its own
+
+The colours differ in one part of four. The fill, none in both, stays none.
+
+```x
+(import x/num/float/literal)
+(import gfx/figure)
+(do
+  (def fig-back (Figure morph ((Figure fade-out (Figure circle 1)) 1) (Figure circle 1)))
+  (list (List ref 3 (fig-back 0)) (List ref 3 (fig-back 0.5)) (List ref 3 (fig-back 1))
+        (List ref 2 (fig-back 0.5))))
+```
+---
+    ((255 255 255 0) (255 255 255 128) (255 255 255 255) (0 0 0 0))
+
 ### the figure of fewer curves is cut into as many, its shape kept
 
 ```x
