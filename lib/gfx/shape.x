@@ -475,6 +475,28 @@
 (def %f-moved (%field-in %flat-fields (lit moved)))
 (def %f-write (%field-in %flat-fields (lit write)))
 (def %o-field (fn (_ name) (%field-in %outline-fields name)))
+(def %o-o (%o-field (lit o)))
+(def %o-lw (%o-field (lit lw)))
+(def %o-cw (%o-field (lit cw)))
+(def %o-tw (%o-field (lit tw)))
+(def %o-dn (%o-field (lit dn)))
+(def %o-half (%o-field (lit half)))
+
+; A kernel's words are counted once: a list's length is walked.
+(def %n-fields (List length %fields))
+(def %n-flat-fields (List length %flat-fields))
+(def %n-outline-fields (List length %outline-fields))
+
+; A drawing walks its lists by these and not by List's methods: a send to
+; List makes some 200 objects before it meets an item, and a figure drawn
+; made a dozen of them.
+
+; How many items L holds, and N more.
+(def %count (fn (self l n) (match ((null? l) n) (#t (self (rest l) (int+ n 1))))))
+
+; The first of each of ITEMS.
+(def %firsts
+  (fn (self items) (match ((null? items) ()) (#t (pair (first (first items)) (self (rest items)))))))
 
 ; POINTS, each (X . Y), two words each from word AT of A: the word after.
 (def %pack-points!
@@ -693,7 +715,7 @@
     (def w (first (rest (rest frame))))
     (def h (first (rest (rest (rest frame)))))
     (def acc (%words (int* (int+ w 1) h)))
-    (def s (%words (List length %fields)))
+    (def s (%words %n-fields))
     (def m (Canvas make w h))
     (%put! (%at s) %w-acc (%at acc))
     (%put! (%at s) %w-w1 (int+ w 1))
@@ -748,6 +770,58 @@
 
 ; --- Curves ----------------------------------------------------------------
 
+; The chain SPAN of the points at B cut by the kernel whose words are at S,
+; its points from word OUT of O when WRITE is 1: (OUT . MOVED).
+(def %flat-run!
+  (fn (_ s b span o out write)
+    (%put! s %f-b b)
+    (%put! s %f-o o)
+    (%put! s %f-out out)
+    (%put! s %f-fx (%get b (first span)))
+    (%put! s %f-fy (%get b (int+ (first span) 1)))
+    (%put! s %f-moved 0)
+    (%put! s %f-write write)
+    (%k-flat s (first span) (rest span) -1)
+    (pair (%get s %f-out) (int< 0 (%get s %f-moved)))))
+
+; A chain counted, R its run: (KEPT SPAN . WORDS), WORDS its points'.
+(def %flat-entry (fn (_ span all r) (pair (match (all #t) (#t (rest r))) (pair span (first r)))))
+
+(def %flat-entries
+  (fn (self s b spans all)
+    (match
+      ((null? spans) ())
+      ((null? (first spans)) (pair (pair #f ()) (self s b (rest spans) all)))
+      (#t (pair (%flat-entry (first spans) all (%flat-run! s b (first spans) 0 0 0))
+                (self s b (rest spans) all))))))
+
+; The words the kept ENTRIES' lines take, and N more.
+(def %flat-words
+  (fn (self entries n)
+    (match
+      ((null? entries) n)
+      ((first (first entries)) (self (rest entries) (int+ n (int+ 3 (rest (rest (first entries)))))))
+      (#t (self (rest entries) n)))))
+
+; The chain SPAN written as a line at word HDR of LB, WORDS its points':
+; the word after it.
+(def %flat-line!
+  (fn (_ s b lb span words hdr)
+    (%put! lb hdr (int+ 1 (int/ words 2)))
+    (%put! lb (int+ hdr 1) (%get b (first span)))
+    (%put! lb (int+ hdr 2) (%get b (int+ (first span) 1)))
+    (%flat-run! s b span lb (int+ hdr 3) 1)
+    (int+ hdr (int+ 3 words))))
+
+(def %flat-lines!
+  (fn (self s b lb entries hdr)
+    (match
+      ((null? entries) ())
+      ((first (first entries))
+        (self s b lb (rest entries)
+          (%flat-line! s b lb (first (rest (first entries))) (rest (rest (first entries))) hdr)))
+      (#t (self s b lb (rest entries) hdr)))))
+
 ; Chains of curves, P0 then C1 C2 P3 a curve, cut flat and packed as
 ; lines: each line its count, P0 and the end of each flat piece.  BB holds
 ; the chains' points, two words each, the words before the first the
@@ -758,47 +832,14 @@
 (def %flatten-spans
   (fn (_ bb spans all)
     (def b (%at bb))
-    (def ss (%words (List length %flat-fields)))
-    (def s (%at ss))
-    ; One chain cut, its points from word OUT of O: (OUT . MOVED).
-    (def run!
-      (fn (_ span o out write)
-        (%put! s %f-b b)
-        (%put! s %f-o o)
-        (%put! s %f-out out)
-        (%put! s %f-fx (%get b (first span)))
-        (%put! s %f-fy (%get b (int+ (first span) 1)))
-        (%put! s %f-moved 0)
-        (%put! s %f-write write)
-        (%k-flat s (first span) (rest span) -1)
-        (pair (%get s %f-out) (int< 0 (%get s %f-moved)))))
-    ; Each chain counted first: (KEPT SPAN . WORDS), WORDS its points'.
-    (def entries
-      (List map
-        (fn (_ span)
-          (if (null? span)
-            (pair #f ())
-            ((fn (_ r) (pair (if all #t (rest r)) (pair span (first r)))) (run! span 0 0 0))))
-        spans))
-    (def n (List fold (fn (_ n e) (if (first e) (int+ n (int+ 3 (rest (rest e)))) n)) 1 entries))
+    (def ss (%words %n-flat-fields))
+    ; Each chain counted first, then written.
+    (def entries (%flat-entries (%at ss) b spans all))
+    (def n (%flat-words entries 1))
     (%drawing n)
-    (if (int< n 2)
-      (pair () (List map first entries))
-      ((fn (_ lb)
-         (do (List fold
-               (fn (_ hdr e)
-                 (if (first e)
-                   ((fn (_ span words)
-                      (do (%put! (%at lb) hdr (int+ 1 (int/ words 2)))
-                          (%put! (%at lb) (int+ hdr 1) (%get b (first span)))
-                          (%put! (%at lb) (int+ hdr 2) (%get b (int+ (first span) 1)))
-                          (run! span (%at lb) (int+ hdr 3) 1)
-                          (int+ hdr (int+ 3 words))))
-                    (first (rest e)) (rest (rest e)))
-                   hdr))
-               0 entries)
-             (pair lb (List map first entries))))
-       (%words n)))))
+    (def lb (match ((int< n 2) ()) (#t (%words n))))
+    (unless (null? lb) (%flat-lines! (%at ss) b (%at lb) entries 0))
+    (pair lb (%firsts entries))))
 
 ; The word a chain's first point is packed at: the words before it are the
 ; cutting kernel's own.
@@ -843,6 +884,27 @@
                     (pair n k) (pair j r) (pair 0 r) (pair k r) (pair r k) (pair r 0)))
         #t))))
 
+; The last disc cut, (RADIUS DISC): the strokes of a play are of few
+; widths, and a disc is the same for all of one.
+(def %disc-kept (list -1 ()))
+
+(def %disc-keep!
+  (fn (_ r disc) (%set-first! %disc-kept r) (%set-first! (rest %disc-kept) disc) disc))
+
+(def %disc-of
+  (fn (_ r) (match ((int= r (first %disc-kept)) (first (rest %disc-kept))) (#t (%disc-keep! r (%disc r))))))
+
+; Word I of JOINS made 1: the word after.
+(def %join! (fn (_ joins i) (%put! joins i 1) (int+ i 1)))
+
+; A word of JOINS is 1 for each of CLOSED that is #t, from word I.
+(def %joins!
+  (fn (self joins i closed)
+    (match
+      ((null? closed) ())
+      ((first closed) (self joins (%join! joins i) (rest closed)))
+      (#t (self joins (int+ i 1) (rest closed))))))
+
 ; How many points the lines packed at A hold.
 (def %points-in
   (fn (_ a)
@@ -870,17 +932,20 @@
     (if (null? frame)
       ()
       (do
-        (def disc (%disc half))
+        (def disc (%disc-of half))
         (def dn (%get (%at disc) 0))
-        (def joins (%words (List length closed)))
-        (List fold (fn (_ i c) (do (when c (%put! (%at joins) i 1)) (int+ i 1))) 0 closed)
+        (def joins (%words (%count closed 0)))
+        (%joins! (%at joins) 0 closed)
         (def words (int+ 1 (int* (%points-in (%at b)) (int+ 10 (int* 2 dn)))))
         (def out (%words words))
         (%drawing words)
-        (def ss (%words (List length %outline-fields)))
-        (List for-each (fn (_ f) (%put! (%at ss) (%o-field (first f)) (rest f)))
-          (list (pair (lit o) (%at out)) (pair (lit lw) (%at b)) (pair (lit cw) (%at joins))
-                (pair (lit tw) (int+ (%at disc) %word-size)) (pair (lit dn) dn) (pair (lit half) half)))
+        (def ss (%words %n-outline-fields))
+        (%put! (%at ss) %o-o (%at out))
+        (%put! (%at ss) %o-lw (%at b))
+        (%put! (%at ss) %o-cw (%at joins))
+        (%put! (%at ss) %o-tw (int+ (%at disc) %word-size))
+        (%put! (%at ss) %o-dn dn)
+        (%put! (%at ss) %o-half half)
         (%k-outline (%at ss) 0)
         (%render (%at out) frame)))))
 
@@ -898,25 +963,35 @@
                 colour))
      (%pack-lists (List map rest lines)))))
 
+; Each of PATHS' span, and whether each is joined end to start when
+; stroked: a closed one all of which is drawn.
+(def %path-spans
+  (fn (self paths) (match ((null? paths) ()) (#t (pair (rest (rest (first paths))) (self (rest paths)))))))
+
+(def %path-joins
+  (fn (self paths)
+    (match
+      ((null? paths) ())
+      ((first (first paths)) (pair (first (rest (first paths))) (self (rest paths))))
+      (#t (pair #f (self (rest paths)))))))
+
 ; PATHS, each (CLOSED WHOLE . SPAN), SPAN a chain of curves packed in BB as
 ; %flatten-spans takes one: the closed ones filled in FILL, then every one
 ; stroked WIDTH wide in STROKE.
 (def %packed!
   (fn (_ c bb paths fill stroke width)
     (def closed? (fn (self ps) (match ((null? ps) #t) ((first (first ps)) (self (rest ps))) (#t #f))))
-    (def spans (List map (fn (_ p) (rest (rest p))) paths))
+    (def spans (%path-spans paths))
     (def lines (if (if (null? stroke) (closed? paths) #t) (%flatten-spans bb spans #f) ()))
     (unless (null? fill)
       (%fill! c
         (first (if (closed? paths)
                  lines
-                 (%flatten-spans bb (%kept spans (List map first paths)) #f)))
+                 (%flatten-spans bb (%kept spans (%firsts paths)) #f)))
         fill))
     (unless (null? stroke)
       (%stamp! c
-        (%stroke-mask (first lines)
-          (%kept (List map (fn (_ p) (if (first p) (first (rest p)) #f)) paths) (rest lines))
-          width (first c) (first (rest c)))
+        (%stroke-mask (first lines) (%kept (%path-joins paths) (rest lines)) width (first c) (first (rest c)))
         stroke))
     c))
 
