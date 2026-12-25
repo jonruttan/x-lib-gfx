@@ -40,11 +40,12 @@ A bundle that depends on it says so in its `bundle.xon`:
 (requires-bundle "gfx")
 ```
 
-`examples/` holds nine programs that play scenes: `scenes.x`, `story.x`,
+`examples/` holds ten programs that play scenes: `scenes.x`, `story.x`,
 `unit-and-object.x`, `atom-type-pair.x`, `nil-and-list.x`, `flags.x`,
-`heap-chain.x`, `base-tree.x` and `mark-and-sweep.x`. The last seven are
-episodes of a series on how x is built, and draw with what `stage.x`
-defines. Each writes stills by default; `SCENES=web` and `SCENES=sdl` play it
+`heap-chain.x`, `base-tree.x`, `mark-and-sweep.x` and `euler.x`. Seven of
+them, `unit-and-object.x` to `mark-and-sweep.x`, are episodes of a series on
+how x is built; `euler.x` is a short on why e^(pi i) is -1. All eight draw
+with what `stage.x` defines. Each writes stills by default; `SCENES=web` and `SCENES=sdl` play it
 live in a browser tab or an SDL window, through
 [x-lib-window](https://github.com/jonruttan/x-lib-window)'s `window/web` and
 `window/sdl`, which must be installed for those two.
