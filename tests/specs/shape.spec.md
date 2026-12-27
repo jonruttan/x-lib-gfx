@@ -206,6 +206,40 @@ canvases' 64 bytes compare equal, and the middle is the fill.
 ---
     (0 (9 8 7 255))
 
+### masks are what packed! draws with, and stamp! draws them in any colour
+
+The square again: its two masks stamped in packed!'s colours make
+packed!'s canvas, the fill's mask stamped in another colour fills in that
+one, and a mask not asked for is nil.
+
+```x
+(import gfx/canvas)
+(import gfx/shape)
+(import x/core/doors int* int+ mem-cmp ptr-set-word! str->ptr)
+(do
+  (def square
+    (list (pair 256 256) (pair 427 256) (pair 597 256) (pair 768 256) (pair 768 427) (pair 768 597) (pair 768 768)
+          (pair 597 768) (pair 427 768) (pair 256 768) (pair 256 597) (pair 256 427) (pair 256 256)))
+  (def room (Shape room 13))
+  (List fold
+    (fn (_ w p)
+      (do (ptr-set-word! (str->ptr (first room)) (int* w %word-size) (first p))
+          (ptr-set-word! (str->ptr (first room)) (int* (int+ w 1) %word-size) (rest p))
+          (int+ w 2)))
+    (rest room) square)
+  (def paths (list (pair #t (pair #t (pair (rest room) 4)))))
+  (def packed (Shape packed! (Canvas make 4 4) (first room) paths (list 9 8 7) (list 1 2 3) 64))
+  (def masks (Shape masks (Canvas make 4 4) (first room) paths #t #t 64))
+  (def stamped (Shape stamp! (Shape stamp! (Canvas make 4 4) (first masks) (list 9 8 7)) (rest masks) (list 1 2 3)))
+  (def other (Shape stamp! (Canvas make 4 4) (first masks) (list 50 60 70)))
+  (list (mem-cmp (str->ptr (List ref 2 packed)) (str->ptr (List ref 2 stamped)) 64)
+        (Canvas pixel other 2 2)
+        (null? (rest (Shape masks (Canvas make 4 4) (first room) paths #t #f 2)))
+        (Canvas pixel (Shape stamp! (Canvas make 4 4) () (list 9 8 7)) 2 2)))
+```
+---
+    (0 (50 60 70 255) #t (0 0 0 0))
+
 ## the compiled loop
 
 ### built where there is a JIT, it draws a scene byte for byte as the pure loop does
