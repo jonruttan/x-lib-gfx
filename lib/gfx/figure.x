@@ -61,7 +61,26 @@
 (def %width (fn (_ f) (first (rest (rest (rest (rest f)))))))
 (def %drawn (fn (_ f) (first (rest (rest (rest (rest (rest f))))))))
 
-(def %with-points (fn (_ f m) (pair m (rest f))))
+
+; A figure's last part is a cell of its own, (ENTRY): what it was last
+; drawn with, set in place by a draw (%masks).  A figure made from another
+; with the same points and paths shares the other's cell, so a figure that
+; only changes colour is cut once; one whose points change has a new cell.
+; A figure made elsewhere with no such part is drawn without one.
+(def %cell (fn (_) (list ())))
+
+(def %cell-of
+  (fn (_ f)
+    ((fn (_ tail) (match ((null? tail) ()) (#t (first tail))))
+     (rest (rest (rest (rest (rest (rest f)))))))))
+
+; FIG with STYLE in place of its fill, stroke, width and share drawn.
+(def %styled
+  (fn (_ fig fill stroke width drawn)
+    (list (%points fig) (%paths fig) fill stroke width drawn (%cell-of fig))))
+
+(def %with-points
+  (fn (_ f m) (list m (%paths f) (%fill f) (%stroke f) (%width f) (%drawn f) (%cell))))
 
 (def %matrix (fn (_ rows) (Matrix from rows (lit f64))))
 
@@ -96,7 +115,7 @@
 ; themselves.
 (def %new
   (fn (_ parts)
-    (list (%matrix (%rows-of parts)) (%paths-of parts) %none %white %hairline %one)))
+    (list (%matrix (%rows-of parts)) (%paths-of parts) %none %white %hairline %one (%cell))))
 
 (def %colour
   (fn (_ c)
@@ -320,10 +339,24 @@
             (%curves-of (List length (first (first pa)))) (%curves-of (List length (first (first pb))))))))
      (%parts a) (%parts b))))
 
+; Two figures of the same points and paths, as a figure and itself faded
+; out are, differ in style alone: the figure between them is B restyled,
+; and shares B's cell.
+(def %restyle
+  (fn (_ a b)
+    (fn (_ t)
+      ((fn (_ u)
+         (%styled b
+           (%mix-colour (%fill a) (%fill b) u)
+           (%mix-colour (%stroke a) (%stroke b) u)
+           (%mix (%width a) (%width b) u)
+           (%mix (%drawn a) (%drawn b) u)))
+       (float-of t)))))
+
 ; A path is closed on the way while either figure's is, and as TO's at the
 ; end: a fill fades by its alpha, so an outline opening keeps its fill
 ; until it has gone.
-(def %morph
+(def %reshape
   (fn (_ a b)
     (def pairs (%paired a b))
     (def rows-of (fn (_ pick) (%matrix (List fold (fn (_ all p) (List append all (pick p))) () pairs))))
@@ -340,8 +373,15 @@
                (%mix-colour (%fill a) (%fill b) u)
                (%mix-colour (%stroke a) (%stroke b) u)
                (%mix (%width a) (%width b) u)
-               (%mix (%drawn a) (%drawn b) u)))
+               (%mix (%drawn a) (%drawn b) u)
+               (%cell)))
        (float-of t)))))
+
+(def %morph
+  (fn (_ a b)
+    (match
+      ((if (same? (%points a) (%points b)) (same? (%paths a) (%paths b)) #f) (%restyle a b))
+      (#t (%reshape a b)))))
 
 (def %fade
   (fn (_ c t)
@@ -507,24 +547,66 @@
     (match ((null? paths) n)
            (#t (self (rest paths) (int+ n (int* 256 (%curves-of (first (first paths))))))))))
 
+; The masks FIG is drawn with on a canvas W by H, a unit UNIT of 1/256 of
+; a pixel: its points placed, its paths cut and their masks made (Shape
+; masks).
+(def %cut-masks
+  (fn (_ c fig w h unit wide share fill? stroke?)
+    ((fn (_ room)
+       (match
+         ((null? room) (pair () ()))
+         (#t (Shape masks c (first room)
+               (%spans (%at (first room)) (%paths fig) (rest room) share)
+               fill? stroke? wide))))
+     (%placed (%points fig) unit (%neg unit) (float-of (int* 128 w)) (float-of (int* 128 h))))))
+
+; What masks depend on beside a figure's points: the canvas's size, the
+; stroke's width, the share drawn, which of the two is wanted, and the
+; paths.  An entry is (KEY PATHS . MASKS).
+(def %key=?
+  (fn (self a b)
+    (match ((null? a) #t)
+           ((int= (first a) (first b)) (self (rest a) (rest b)))
+           (#t #f))))
+
+(def %entry-for?
+  (fn (_ entry key paths)
+    (match ((null? entry) #f)
+           ((same? (first (rest entry)) paths) (%key=? (first entry) key))
+           (#t #f))))
+
+(def %keep!
+  (fn (_ cell key paths masks) (%set-first! cell (pair key (pair paths masks))) masks))
+
+; FIG's masks: its cell's when they were made for KEY and its paths, else
+; made now and kept there.
+(def %masks
+  (fn (_ c fig cell key cut)
+    (match
+      ((null? cell) (cut))
+      ((%entry-for? (first cell) key (%paths fig)) (rest (rest (first cell))))
+      (#t (%keep! cell key (%paths fig) (cut))))))
+
+(def %flag (fn (_ colour) (match ((null? colour) 0) (#t 1))))
+
 (def %draw!
   (fn (_ c fig)
     (def w (first c))
     (def h (first (rest c)))
     (def unit (float-of (int* 32 h)))
-    (def down (%neg unit))
-    (def x0 (float-of (int* 128 w)))
-    (def y0 (float-of (int* 128 h)))
-    (def room (%placed (%points fig) unit down x0 y0))
     (def all (%curves-in (%paths fig) 0))
-    (def share (Float ->int (f-mul (%drawn fig) (float-of all))))
+    (def drawn (Float ->int (f-mul (%drawn fig) (float-of all))))
+    (def share (if (int< drawn all) drawn all))
     (def wide (Float ->int (f-mul (%width fig) unit)))
     (def fill (if (int< 0 (%alpha (%fill fig))) (%fill fig) ()))
     (def stroke (if (if (int< 1 wide) (int< 0 (%alpha (%stroke fig))) #f) (%stroke fig) ()))
-    (unless (if (null? room) #t (if (null? fill) (null? stroke) #f))
-      (Shape packed! c (first room)
-        (%spans (%at (first room)) (%paths fig) (rest room) (if (int< share all) share all))
-        fill stroke wide))
+    (unless (if (null? fill) (null? stroke) #f)
+      ((fn (_ masks)
+         (do (Shape stamp! c (first masks) fill)
+             (Shape stamp! c (rest masks) stroke)))
+       (%masks c fig (%cell-of fig)
+         (list w h wide share (%flag fill) (%flag stroke))
+         (fn (_) (%cut-masks c fig w h unit wide share (if (null? fill) #f #t) (if (null? stroke) #f #t))))))
     c))
 
 ; --- Labels ----------------------------------------------------------------
@@ -559,7 +641,7 @@
            ()))
        0))
     (when (null? parts) (%fail "label: nothing to draw"))
-    ((fn (_ f) (list (%points f) (%paths f) (%fill f) (%stroke f) (f-div height (float-of 10)) (%drawn f)))
+    ((fn (_ f) (%styled f (%fill f) (%stroke f) (f-div height (float-of 10)) (%drawn f)))
      (%new parts))))
 
 (def-class Figure ()
@@ -665,7 +747,7 @@
       (doc "The figure with its closed paths filled with COLOUR."
         (returns LIST "A figure")
         (example "(do (import gfx/canvas) (Canvas pixel (Figure draw! (Canvas make 8 8) (Figure fill (Figure square 4) (list 9 8 7))) 4 4))" "(9 8 7 255)"))
-      (list (%points fig) (%paths fig) (%colour colour) (%stroke fig) (%width fig) (%drawn fig)))
+      (%styled fig (%colour colour) (%stroke fig) (%width fig) (%drawn fig)))
 
     (method stroke (self (param fig LIST "A figure")
                          (param colour LIST "(R G B) or (R G B A); an alpha of 0 is no stroke")
@@ -673,7 +755,7 @@
       (doc "The figure with its paths drawn in COLOUR, WIDTH wide. A line under 2/256 of a pixel on the canvas is not drawn."
         (returns LIST "A figure")
         (example "(do (import gfx/canvas) (Canvas pixel (Figure draw! (Canvas make 8 8) (Figure stroke (Figure square 4) (list 9 8 7) 2)) 2 4))" "(9 8 7 255)"))
-      (list (%points fig) (%paths fig) (%fill fig) (%colour colour) (float-of width) (%drawn fig)))
+      (%styled fig (%fill fig) (%colour colour) (float-of width) (%drawn fig)))
 
     (method morph (self (param from LIST "The figure at progress 0")
                         (param to LIST "The figure at progress 1"))
@@ -693,7 +775,7 @@
       (doc "The animation that draws the figure's paths from the first path's first point on, the share drawn the progress. The part of a closed path drawn is filled as it stands, closed by a straight line."
         (returns CALLABLE "(fn (_ progress) -> figure)")
         (example "(do (import gfx/canvas) (Canvas pixel (Figure draw! (Canvas make 8 8) ((Figure create (Figure fill (Figure square 4) (list 9 8 7))) 0)) 4 4))" "(0 0 0 0)"))
-      (fn (_ t) (list (%points fig) (%paths fig) (%fill fig) (%stroke fig) (%width fig) (float-of t))))
+      (fn (_ t) (%styled fig (%fill fig) (%stroke fig) (%width fig) (float-of t))))
 
     (method fade-out (self (param fig LIST "A figure"))
       (doc "The animation that fades the figure: the alpha of its fill and of its stroke go evenly to 0."
@@ -701,7 +783,7 @@
         (example "(import x/num/float/literal) (List ref 3 (List ref 3 ((Figure fade-out (Figure circle 1)) 0.5)))" "128"))
       (fn (_ t)
         ((fn (_ u)
-           (list (%points fig) (%paths fig) (%fade (%fill fig) u) (%fade (%stroke fig) u) (%width fig) (%drawn fig)))
+           (%styled fig (%fade (%fill fig) u) (%fade (%stroke fig) u) (%width fig) (%drawn fig)))
          (float-of t))))
 
     (method draw! (self (param c LIST "The canvas drawn on")

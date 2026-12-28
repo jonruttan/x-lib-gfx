@@ -980,20 +980,31 @@
 ; stroked WIDTH wide in STROKE.
 (def %packed!
   (fn (_ c bb paths fill stroke width)
+    ((fn (_ masks)
+       (do (%stamp! c (first masks) fill)
+           (%stamp! c (rest masks) stroke)
+           c))
+     (%masks c bb paths (if (null? fill) #f #t) (if (null? stroke) #f #t) width))))
+
+; The masks PATHS are drawn with on a canvas the size of C, (FILL .
+; STROKE): the closed paths' insides when FILL?, every path's line WIDTH
+; wide when STROKE?, and () for one not asked for or that holds no pixel.
+; A mask does not hold a colour, so paths drawn again in another colour
+; are stamped again from it.
+(def %masks
+  (fn (_ c bb paths fill? stroke? width)
     (def closed? (fn (self ps) (match ((null? ps) #t) ((first (first ps)) (self (rest ps))) (#t #f))))
     (def spans (%path-spans paths))
-    (def lines (if (if (null? stroke) (closed? paths) #t) (%flatten-spans bb spans #f) ()))
-    (unless (null? fill)
-      (%fill! c
-        (first (if (closed? paths)
-                 lines
-                 (%flatten-spans bb (%kept spans (%firsts paths)) #f)))
-        fill))
-    (unless (null? stroke)
-      (%stamp! c
+    (def lines (if (if stroke? #t (closed? paths)) (%flatten-spans bb spans #f) ()))
+    (def filled
+      (if fill?
+        (%mask (first (if (closed? paths) lines (%flatten-spans bb (%kept spans (%firsts paths)) #f)))
+               #t 0 0 (first c) (first (rest c)))
+        ()))
+    (pair filled
+      (if stroke?
         (%stroke-mask (first lines) (%kept (%path-joins paths) (rest lines)) width (first c) (first (rest c)))
-        stroke))
-    c))
+        ()))))
 
 ; As %packed!, PATHS each (CLOSED WHOLE . POINTS), POINTS a list.
 (def %paths!
@@ -1072,6 +1083,26 @@
         (sample "(Shape packed! canvas buffer (list (pair #t (pair #t (pair 256 4)))) (list 9 8 7) () 2)" "the canvas, the path filled"))
       (when (if (null? stroke) #f (int< width 2)) (%fail "packed!: WIDTH is at least 2"))
       (%packed! c buffer paths fill stroke width))
+
+    (method masks (self (param c LIST "A canvas of the size drawn on")
+                        (param buffer STRING "The paths' points, in a buffer room made")
+                        (param paths LIST "Paths, as packed! takes them")
+                        (param fill? BOOL "Whether the closed paths' insides are wanted")
+                        (param stroke? BOOL "Whether the paths' lines are wanted")
+                        (param width INTEGER "The stroke's width in 1/256 of a pixel, 2 or more"))
+      (doc "What packed! draws PATHS with, before any colour: a mask of the closed paths' insides and a mask of every path's line. Paths drawn again in another colour are stamped from the same masks by stamp!, with nothing cut again. Raises when STROKE? and WIDTH is less than 2."
+        (returns LIST "(FILL . STROKE), each a mask, or nil for one not asked for or holding no pixel")
+        (sample "(Shape masks canvas buffer (list (pair #t (pair #t (pair 256 4)))) #t #f 2)" "(MASK), the path's inside"))
+      (when (if stroke? (int< width 2) #f) (%fail "masks: WIDTH is at least 2"))
+      (%masks c buffer paths fill? stroke? width))
+
+    (method stamp! (self (param c LIST "The canvas drawn on")
+                         (param mask LIST "A mask from masks, or nil")
+                         (param colour LIST "(R G B) or (R G B A)"))
+      (doc "Draw a mask in COLOUR; nil draws nothing."
+        (returns LIST "The canvas")
+        (sample "(Shape stamp! canvas (first (Shape masks canvas buffer paths #t #f 2)) (list 9 8 7))" "the canvas, the paths filled"))
+      (%stamp! c mask colour))
 
     (method cubic (self (param p0 LIST "The start, (X . Y)")
                         (param p1 LIST "The first control point")

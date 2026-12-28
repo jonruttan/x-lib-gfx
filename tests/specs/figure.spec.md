@@ -201,6 +201,34 @@ Ten pixels a unit: radius 20 about 40 40, the line from 18 to 22.
 ---
     ((9 8 7 255) (1 2 3 255) (0 0 0 0))
 
+### a figure drawn again in another colour, another width or on another canvas is drawn as it then is
+
+A figure keeps the masks it was last drawn with, and its restyled copies
+share them. The disc above, drawn first as it is; then filled anew, whose
+line still ends at 22; then with a line a unit wide, from 15 to 25; then
+the first on a canvas half the size, radius 10 about 20 20, the line from
+9 to 11; then the first again as at first.
+
+```x
+(import x/num/float/literal)
+(import gfx/canvas)
+(import gfx/figure)
+(do
+  (def fig-disc (Figure stroke (Figure fill (Figure circle 2) (list 9 8 7)) (list 1 2 3) 0.4))
+  (Figure draw! (Canvas make 80 80) fig-disc)
+  (def fig-anew (Figure fill fig-disc (list 50 60 70)))
+  (def fig-pic2 (Figure draw! (Canvas make 80 80) fig-anew))
+  (def fig-pic3 (Figure draw! (Canvas make 80 80) (Figure stroke fig-anew (list 4 5 6) 1.0)))
+  (def fig-pic4 (Figure draw! (Canvas make 40 40) fig-disc))
+  (def fig-pic5 (Figure draw! (Canvas make 80 80) fig-disc))
+  (list (Canvas pixel fig-pic2 40 40) (Canvas pixel fig-pic2 60 40) (Canvas pixel fig-pic2 64 40)
+        (Canvas pixel fig-pic3 64 40)
+        (Canvas pixel fig-pic4 20 20) (Canvas pixel fig-pic4 30 20) (Canvas pixel fig-pic4 35 20)
+        (Canvas pixel fig-pic5 40 40) (Canvas pixel fig-pic5 64 40)))
+```
+---
+    ((50 60 70 255) (1 2 3 255) (0 0 0 0) (4 5 6 255) (9 8 7 255) (1 2 3 255) (0 0 0 0) (9 8 7 255) (0 0 0 0))
+
 ## lines and arrows
 
 ### a line is one path, not closed; an arrow is a shaft and two barbs
