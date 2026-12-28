@@ -16,8 +16,10 @@
 ; takes, and the last frame is the animations' end.  The figures that do
 ; not change are drawn once a play, and each frame is a copy of that with
 ; the animations' figures drawn on.  The heap is collected before a play's
-; first frame and after its last.  Between them it is collected after a
-; frame only when a collect fits in what is left of the frame's time, or
+; first frame, and at the start of a wait; not after a play's last, where
+; the play or the wait that follows collects, and a second collect would
+; hold the picture still.  Between a play's frames it is collected after
+; a frame only when a collect fits in what is left of the frame's time, or
 ; when the objects made since the last collect number what the play began
 ; with.
 (module gfx/scene)
@@ -164,11 +166,10 @@
                    (do (%show-over! s c back animations
                          (if (int< gone total) (%smooth (f-div (float-of gone) (float-of total))) %one))
                        (%events! s)
-                       (if (if (int< gone total) (if (%stopped? s) #f #t) #f)
+                       (when (if (int< gone total) (if (%stopped? s) #f #t) #f)
                          (do (%tidy! s t0 gone kept)
                              (%pace! s t0 gone)
-                             (self))
-                         (%collect! kept))))
+                             (self)))))
                  (%since t0))))))
        (Sys time-of-day)
        (%frame figures () %one (%width s) (%height s))

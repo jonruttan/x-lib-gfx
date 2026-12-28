@@ -300,12 +300,18 @@
 
 ; --- Running ---------------------------------------------------------------
 
-; Every step in turn, from an empty stage: the figures at the end.  The
-; heap is collected before each step, so no more than one step's garbage
-; is held.
+; Every step in turn, from an empty stage: the figures at the end.  A
+; stage collects the heap as it plays and waits.
 (def stage-run
   (fn (_ steps play wait)
-    (List map rest (List fold (fn (_ state step) (do (Heap collect) (step state play wait))) () steps))))
+    (List map rest (List fold (fn (_ state step) (step state play wait)) () steps))))
+
+; The steps gone straight to their ends, the heap collected after each.
+(def stage-ends
+  (fn (_ steps)
+    (stage-run steps
+               (fn (_ figures animations seconds) (do (Heap collect) figures))
+               (fn (_ figures seconds) (do (Heap collect) figures)))))
 
 (def stage-live
   (fn (_ front title steps)
@@ -324,8 +330,8 @@
   (fn (_ title steps still)
     ((fn (_ how)
        (match
-         ((null? how) (still (stage-run steps (fn (_ figures animations seconds) figures) (fn (_ figures seconds) figures))))
+         ((null? how) (still (stage-ends steps)))
          ((str=? how "web") (do (import window/web) (stage-live Web title steps)))
          ((str=? how "sdl") (do (import window/sdl) (stage-live Sdl title steps)))
-         (#t (still (stage-run steps (fn (_ figures animations seconds) figures) (fn (_ figures seconds) figures))))))
+         (#t (still (stage-ends steps)))))
      (Sys getenv "SCENES"))))
